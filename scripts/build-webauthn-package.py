@@ -25,7 +25,8 @@ def build(root):
         for path in inputs[:3]:
             shutil.copyfile(path, stage / path.name)
         subprocess.run(['npm', 'ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], cwd=stage, check=True)
-        subprocess.run(['node', '--input-type=module', '-e', 'await import("@simplewebauthn/server")'], cwd=stage, check=True)
+        # Keep installed package code inert here: tf.sh may invoke this builder
+        # while Terraform and AWS credentials are available to the process.
         # Fixed order, timestamp and permissions make identical inputs reproducible.
         with tempfile.NamedTemporaryFile(dir=destination.parent, suffix='.zip', delete=False) as output:
             pending = Path(output.name)
