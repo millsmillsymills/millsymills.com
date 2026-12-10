@@ -186,6 +186,17 @@ The canonical site URL is hardcoded as `site:` in `astro.config.mjs` (single sta
 - PRs merge via **squash** (`gh pr merge <N> --squash`). Commit messages on `main` follow `<type>(<scope>): <summary> (#<pr>)` as a single squashed line.
 - Before filing a PR from a long-lived feature branch: `git merge origin/main` into the branch first so any upstream changes that landed against your work get reviewed + fixed in the same PR, not as a follow-up.
 
+## Interactive PR review
+
+Use Contrarian to challenge material claims about correctness, integration, or safety in
+benign manual reviews, especially for public PRs. Invoke `contrarian:contrarian` in Codex or
+`/contrarian:contrarian` in Claude Code. Scope each check to the claim and the exact commit
+under review. Record the commit SHA, how to reproduce each countercheck, its result, and
+what it did not cover.
+
+If the skill is unavailable, say so and run an independent, bounded check against the same
+commit. Keep the existing review checks, approvals, and holds.
+
 ## Agent skills
 
 ### Issue tracker
