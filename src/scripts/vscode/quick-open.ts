@@ -13,6 +13,7 @@
 import type { VfsNode } from './types';
 
 const MAX_RESULTS = 50;
+let nextListId = 0;
 
 export interface QuickOpenOptions {
 	root: HTMLElement;
@@ -52,6 +53,8 @@ export function attachQuickOpen(opts: QuickOpenOptions): void {
 	const overlay = overlayEl;
 	const input = inputEl;
 	const list = listEl;
+	list.id = `vscode-quick-open-list-${nextListId++}`;
+	input.setAttribute('aria-controls', list.id);
 
 	const files: VfsNode[] = [];
 	for (const node of nodes.values()) if (node.type === 'file') files.push(node);
@@ -61,6 +64,7 @@ export function attachQuickOpen(opts: QuickOpenOptions): void {
 
 	function open(): void {
 		overlay.hidden = false;
+		input.setAttribute('aria-expanded', 'true');
 		input.value = '';
 		activeIdx = 0;
 		render();
@@ -69,6 +73,8 @@ export function attachQuickOpen(opts: QuickOpenOptions): void {
 
 	function close(): void {
 		overlay.hidden = true;
+		input.setAttribute('aria-expanded', 'false');
+		input.removeAttribute('aria-activedescendant');
 	}
 
 	function render(): void {
@@ -89,13 +95,19 @@ export function attachQuickOpen(opts: QuickOpenOptions): void {
 		if (!visible.length) {
 			const li = document.createElement('li');
 			li.className = 'vscode-qopen__empty';
+			li.setAttribute('role', 'presentation');
+			input.removeAttribute('aria-activedescendant');
 			li.textContent = 'no matches';
 			list.appendChild(li);
 			return;
 		}
 		visible.forEach((node, i) => {
 			const li = document.createElement('li');
-			li.className = 'vscode-qopen__item' + (i === activeIdx ? ' vscode-qopen__item--active' : '');
+			const selected = i === activeIdx;
+			li.className = 'vscode-qopen__item' + (selected ? ' vscode-qopen__item--active' : '');
+			li.id = `${list.id}-option-${encodeURIComponent(node.path)}`;
+			li.setAttribute('role', 'option');
+			li.setAttribute('aria-selected', String(selected));
 			li.dataset['idx'] = String(i);
 			const name = document.createElement('span');
 			name.className = 'vscode-qopen__name';
@@ -105,6 +117,7 @@ export function attachQuickOpen(opts: QuickOpenOptions): void {
 			dir.textContent = node.path.slice(0, node.path.length - node.name.length);
 			li.append(name, dir);
 			list.appendChild(li);
+			if (selected) input.setAttribute('aria-activedescendant', li.id);
 		});
 	}
 
@@ -124,11 +137,8 @@ export function attachQuickOpen(opts: QuickOpenOptions): void {
 	}
 
 	// Focus-gated global keybinding. We only claim Cmd-P / Ctrl-P when the
-	// vscode window is on top AND this particular root is the visible mount
-	// (vscode.exe is rendered twice — once for the desktop shell, once for
-	// the mobile shell — only one is on-screen at a time, the other has
-	// `display: none` somewhere up its ancestor chain so `offsetParent` is
-	// null). Otherwise the browser keeps its default (print dialog).
+	// vscode window is on top and its root is visible. Otherwise the
+	// browser keeps its default (print dialog).
 	function isActiveMount(): boolean {
 		return isFocused() && root.offsetParent !== null;
 	}

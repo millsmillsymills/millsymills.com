@@ -41,6 +41,9 @@ const gitShaShort = gitSha.slice(0, 7);
 				<input
 					type="text"
 					class="vscode-qopen__input"
+					role="combobox"
+					aria-autocomplete="list"
+					aria-expanded="false"
 					autocomplete="off"
 					spellcheck="false"
 					placeholder="go to file… (start typing)"
@@ -48,7 +51,7 @@ const gitShaShort = gitSha.slice(0, 7);
 				/>
 				<kbd class="vscode-qopen__kbd">esc</kbd>
 			</header>
-			<ul class="vscode-qopen__list" role="listbox"></ul>
+			<ul class="vscode-qopen__list" role="listbox" aria-label="files"></ul>
 		</div>
 	</div>
 </div>
