@@ -200,16 +200,8 @@ ok "terraform validate (bootstrap-state)"
 
 section "scripts: shellcheck + shfmt + SQL lint"
 bash scripts/lint-shell.sh
-# Hard-require duckdb here so the SQL parse-check actually runs in this CI
-# context — lint-queries.sh silently skips when duckdb is absent (so a dev
-# running it ad-hoc isn't blocked), and that silent-skip is the wrong posture
-# for the gate. Matches the shellcheck/shfmt fail-loud posture above.
-if ! command -v duckdb >/dev/null 2>&1; then
-	printf "\033[1;31m✗ duckdb not on PATH; install with \`brew install duckdb\`\033[0m\n" >&2
-	exit 1
-fi
 ./scripts/analytics/lint-queries.sh
-ok "scripts: shellcheck + shfmt + SQL parse-check clean"
+ok "shell checks and synthetic analytics queries passed"
 
 section "actions: zizmor"
 # Static analysis on workflow files. Two SLSA reusable-workflow `uses:`

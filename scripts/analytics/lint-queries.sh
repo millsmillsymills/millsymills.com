@@ -1,44 +1,42 @@
 #!/usr/bin/env bash
-#
-# Parse-check every scripts/analytics/queries/*.sql against a fake schema
-# shaped like the CloudFront v2 standard-logging Parquet output. Catches
-# column-name typos, function-signature mismatches, and runtime cast
-# failures without needing prod S3 creds.
-#
-# Two design choices keep this honest:
-#   - Type-aware fake schema. Columns carry their real semantic type
-#     (DATE for `date`, TIME for `time`, INTEGER for `sc_status`,
-#     DOUBLE for `time_taken` / `time_to_first_byte`, etc.) so a query
-#     like `date_trunc('hour', time)` against a VARCHAR fake — which
-#     would have plan-checked clean — is now caught at the binder.
-#   - One sentinel row + EXPLAIN ANALYZE. An empty-result view short-
-#     circuits cast operators at runtime; a single non-NULL row that
-#     satisfies every existing WHERE clause forces DuckDB to evaluate
-#     every cast and function call, so `sc_status::DATE` and friends
-#     fail loud instead of passing silently.
-#
-# Gated on `duckdb` being installed locally — CI runners don't carry duckdb
-# by default, same posture as scripts/verify-state-bucket.sh.
-
+# Keep the typed log schema in memory. A nonempty row exercises casts in EXPLAIN ANALYZE.
 set -euo pipefail
-
 cd "$(git rev-parse --show-toplevel)"
 
 if ! command -v duckdb >/dev/null 2>&1; then
-	printf '\033[2mskipped (install: brew install duckdb)\033[0m\n'
-	exit 0
+	printf 'Cannot verify analytics queries without DuckDB CLI 2.0.1\n' >&2
+	exit 1
 fi
 
-# Sentinel values are chosen so each existing query's WHERE clause
-# admits the single row: date matches `<since_date>` (2026-01-01),
-# cs_uri_stem matches `<path>%` (/example/), sc_status >= 400 for the
-# errors filter, cs_Referer is a non-host-aligned external referer for
-# the referrers filter, cs_User_Agent != '-'.
+run_sql() {
+	env -i PATH="$PATH" duckdb -safe -no-init -bail -noheader -list :memory: -c "$1"
+}
+
+if [[ $(run_sql "SELECT version(), current_setting('enable_external_access'),
+	current_setting('lock_configuration')") != 'v2.0.1|false|true' ]]; then
+	printf 'Cannot verify DuckDB CLI 2.0.1 in safe mode\n' >&2
+	exit 1
+fi
+
+expected=(
+	bot-split deep-sessions device-split errors geography path-hits referrers
+	requests-over-time status-distribution top-urls user-agents
+)
+queries=()
+for name in "${expected[@]}"; do
+	queries+=("scripts/analytics/queries/$name.sql")
+done
+tracked=$(git ls-files -- 'scripts/analytics/queries/*.sql')
+if [[ $tracked != "$(printf '%s\n' "${queries[@]}")" ]]; then
+	printf 'Reconcile tracked analytics queries with the expected list in %s\n' "$0" >&2
+	exit 1
+fi
+
 FAKE_SCHEMA="
-CREATE OR REPLACE TEMP VIEW fake_logs AS
+CREATE TEMP VIEW sentinel AS
 SELECT
 	CAST('2026-01-01' AS DATE)             AS \"date\",
-	CAST('00:00:00' AS TIME)               AS \"time\",
+	CAST('12:00:01' AS TIME)               AS \"time\",
 	CAST('IAD12-C1' AS VARCHAR)            AS x_edge_location,
 	CAST(0 AS BIGINT)                      AS sc_bytes,
 	CAST('0.0.0.0' AS VARCHAR)             AS c_ip,
@@ -66,37 +64,84 @@ SELECT
 	CAST('text/html' AS VARCHAR)           AS sc_content_type,
 	CAST(0 AS BIGINT)                      AS sc_content_len,
 	CAST('123456789012' AS VARCHAR)        AS \"aws-account-id\";
+CREATE TEMP VIEW fake_locations AS SELECT 'IAD' AS pop, 'Example' AS city, 'US' AS country;
 "
 
 CLASSIFY_SQL=$(cat scripts/analytics/lib/classify.sql)
 
-fail=0
-for q in scripts/analytics/queries/*.sql; do
-	[[ -f "$q" ]] || continue
+rewrite_query() {
+	local query
+	# Balance nested arguments, including list_value(...) for multi-bucket queries.
+	query=$(perl -0777 -ne '
+		my $count = s/\bread_parquet\s*(\((?:[^()]|(?1))*\))/fake_logs/gsi;
+		die "$ARGV: expected one Parquet source\n" if $count != 1 || /\bread_parquet\b/i;
+		if ($ARGV =~ /\/geography\.sql$/) {
+			s{read_csv\(\x27scripts/analytics/edge-locations\.csv\x27, header = true\)}
+			 {fake_locations} or die "$ARGV: expected the edge lookup\n";
+		}
+		print;
+	' "$1") || return 1
+	query=${query//<bucket>/example-bucket}
+	query=${query//<since_date>/2026-01-01}
+	query=${query//<since_ts>/2026-01-01 12:00:00}
+	query=${query//<days>/30}
+	printf '%s' "${query//<path>/\/example\/}"
+}
 
-	# Rewrite read_parquet(...) → fake_logs. The argument list spans
-	# multiple lines and itself contains nested parens (e.g.
-	# `list_value('a', 'b')` for multi-bucket fanout), so a flat
-	# `[^()]*` character class would silently fail to match and leave
-	# the real call in place — which then hits S3-credential errors
-	# rather than producing a useful lint diagnostic. The recursive
-	# `(?1)` reference balances parens to arbitrary depth.
-	rewritten=$(perl -0777 -pe 's/read_parquet\s*(\((?:[^()]|(?1))*\))/fake_logs/gs' "$q")
+check_sessions() {
+	local label=$1 values=$2 expected_result=$3 third_time=${4:-12:00:01} result
+	result=$(run_sql "$CLASSIFY_SQL $FAKE_SCHEMA
+		CREATE TEMP VIEW fake_logs AS
+			SELECT s.* REPLACE (
+				'192.0.2.' || ip AS c_ip,
+				'/_astro/' || asset || '.js' AS cs_uri_stem,
+				agent AS cs_User_Agent,
+				IF(asset = 3, TIME '$third_time', s.time) AS \"time\"
+			)
+			FROM sentinel s CROSS JOIN (VALUES $values) AS fixture(ip, asset, agent);
+		CREATE TEMP TABLE sessions AS $sessions_query
+		SELECT count(*), coalesce(sum(astro_assets), 0), coalesce(min(c_ip), 'none')
+		FROM sessions;")
+	if [[ $result != "$expected_result" ]]; then
+		printf 'deep-sessions %s expected %s, got %s\n' \
+			"$label" "$expected_result" "${result:-no output}" >&2
+		exit 1
+	fi
+	completed+=("$label")
+	printf 'deep-sessions %s passed (%s)\n' "$label" "$result"
+}
 
-	# Substitute stand-ins for runtime bind values.
-	rewritten=${rewritten//<bucket>/example-bucket}
-	rewritten=${rewritten//<since_date>/2026-01-01}
-	rewritten=${rewritten//<since_ts>/2026-01-01 00:00:00}
-	rewritten=${rewritten//<days>/30}
-	rewritten=${rewritten//<path>/\/example\/}
-
-	if duckdb -c "${CLASSIFY_SQL} ${FAKE_SCHEMA} EXPLAIN ANALYZE ${rewritten}" >/dev/null 2>&1; then
-		printf '\033[1;32m✓ %s\033[0m\n' "$q"
-	else
-		printf '\033[1;31m✗ %s\033[0m\n' "$q" >&2
-		duckdb -c "${CLASSIFY_SQL} ${FAKE_SCHEMA} EXPLAIN ANALYZE ${rewritten}" 2>&1 | sed 's/^/    /' >&2 || true
-		fail=1
+for file in "${queries[@]}"; do
+	if [[ ! -f $file || -L $file || ! -s $file ]]; then
+		printf 'Expected a nonempty query file at %s\n' "$file" >&2
+		exit 1
+	fi
+	rewritten=$(rewrite_query "$file")
+	plan=$(run_sql "$CLASSIFY_SQL $FAKE_SCHEMA
+		CREATE TEMP VIEW fake_logs AS SELECT * FROM sentinel;
+		EXPLAIN ANALYZE $rewritten")
+	if [[ -z $plan ]]; then
+		printf 'DuckDB returned no plan for %s\n' "$file" >&2
+		exit 1
+	fi
+	printf 'Schema check passed for %s\n' "$file"
+	if [[ $file == */deep-sessions.sql ]]; then
+		sessions_query=$rewritten
 	fi
 done
 
-exit "$fail"
+completed=()
+human="(1,1,'Mozilla'),(1,2,'Mozilla'),(1,3,'Mozilla')"
+check_sessions human "$human" '1|3|192.0.2.1'
+check_sessions two "(1,1,'Mozilla'),(1,2,'Mozilla')" '0|0|none'
+check_sessions duplicate "(1,1,'Mozilla'),(1,2,'Mozilla'),(1,2,'Mozilla')" '0|0|none'
+check_sessions split "(1,1,'Mozilla'),(1,2,'Mozilla'),(2,3,'Mozilla')" '0|0|none'
+check_sessions bot "(1,1,'GoogleBot'),(1,2,'GoogleBot'),(1,3,'GoogleBot')" '0|0|none'
+# Same date as the other two hits, so the date filter cannot hide a missing time cutoff.
+check_sessions stale "$human" '0|0|none' '11:59:59'
+check_sessions boundary "$human" '1|3|192.0.2.1' '12:00:00'
+
+if [[ ${completed[*]} != 'human two duplicate split bot stale boundary' ]]; then
+	printf 'Incomplete deep-sessions checks. Completed %s\n' "${completed[*]}" >&2
+	exit 1
+fi
