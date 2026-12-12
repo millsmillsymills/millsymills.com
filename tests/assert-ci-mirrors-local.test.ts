@@ -1,5 +1,7 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+	copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,30 +9,31 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-describe('CI assert inventory', () => {
-	let fixture: string;
-	beforeEach(() => {
-		fixture = mkdtempSync(join(tmpdir(), 'ci-assert-parity-'));
-		mkdirSync(join(fixture, 'scripts/lib'), { recursive: true });
-		mkdirSync(join(fixture, '.github/workflows'), { recursive: true });
-		symlinkSync(join(root, 'node_modules'), join(fixture, 'node_modules'), 'dir');
-		for (const file of ['scripts/assert-ci-mirrors-local.sh', 'scripts/lib/check-ci-assert-parity.mjs']) {
-			copyFileSync(join(root, file), join(fixture, file));
-		}
-	});
-	afterEach(() => rmSync(fixture, { recursive: true, force: true }));
-
-	function run(local: string, workflow: string) {
-		writeFileSync(join(fixture, 'scripts/ci-local.sh'), local);
-		const document = workflow.startsWith('jobs:') ? workflow
-			: `jobs:\n  check:\n    steps:\n${workflow.split('\n').map((line) => `      ${line}`).join('\n')}`;
-		writeFileSync(join(fixture, '.github/workflows/ci.yml'), document);
-		const result = spawnSync('bash', [join(fixture, 'scripts/assert-ci-mirrors-local.sh')], {
-			encoding: 'utf8',
-		});
-		return { status: result.status, output: result.stdout + result.stderr };
+let fixture: string;
+beforeEach(() => {
+	fixture = mkdtempSync(join(tmpdir(), 'ci-assert-parity-'));
+	mkdirSync(join(fixture, 'scripts/lib'), { recursive: true });
+	mkdirSync(join(fixture, '.github/workflows'), { recursive: true });
+	symlinkSync(join(root, 'node_modules'), join(fixture, 'node_modules'), 'dir');
+	const files = ['scripts/assert-ci-mirrors-local.sh', 'scripts/lib/check-ci-assert-parity.mjs'];
+	for (const file of files) {
+		copyFileSync(join(root, file), join(fixture, file));
 	}
+});
+afterEach(() => rmSync(fixture, { recursive: true, force: true }));
 
+function run(local: string, workflow: string) {
+	writeFileSync(join(fixture, 'scripts/ci-local.sh'), local);
+	const steps = workflow.split('\n').map((line) => `      ${line}`).join('\n');
+	const document = workflow.startsWith('jobs:') ? workflow : `jobs:\n  check:\n    steps:\n${steps}`;
+	writeFileSync(join(fixture, '.github/workflows/ci.yml'), document);
+	const result = spawnSync('bash', [join(fixture, 'scripts/assert-ci-mirrors-local.sh')], {
+		encoding: 'utf8',
+	});
+	return { status: result.status, output: result.stdout + result.stderr };
+}
+
+describe('CI assert inventory', () => {
 	it('accepts active inline and block run commands', () => {
 		const result = run('./scripts/assert-a.sh\nnode scripts/assert-b.mjs\n', `jobs:
   check:
@@ -95,7 +98,8 @@ describe('CI assert inventory', () => {
 
 	it.each([
 		'- run: >\n    echo checked\n    ./scripts/assert-a.sh',
-		'jobs:\n  check:\n    env:\n      run: ./scripts/assert-a.sh\n    steps:\n      - run: echo checked',
+		'jobs:\n  check:\n    env:\n      run: ./scripts/assert-a.sh\n' +
+			'    steps:\n      - run: echo checked',
 		'- name: |\n    description\n    run: ./scripts/assert-a.sh\n  run: echo checked',
 	])('rejects metadata and folded non-execution: %s', (workflow) => {
 		const result = run('./scripts/assert-a.sh', workflow);
@@ -104,7 +108,8 @@ describe('CI assert inventory', () => {
 	});
 
 	it('accepts a folded command that actually invokes an assert', () => {
-		expect(run('node scripts/assert-a.mjs', '- run: >-\n    node\n    scripts/assert-a.mjs').status).toBe(0);
+		const folded = '- run: >-\n    node\n    scripts/assert-a.mjs';
+		expect(run('node scripts/assert-a.mjs', folded).status).toBe(0);
 	});
 
 	it('rejects malformed YAML instead of guessing at run lines', () => {
@@ -125,5 +130,92 @@ describe('CI assert inventory', () => {
 		expect(missing.status).toBe(1);
 		expect(missing.output).toContain('scripts/assert-a.sh');
 		expect(missing.output).not.toContain('scripts/assert-local.sh runs');
+	});
+});
+
+describe('stack workflow modes', () => {
+	const stack = 'node scripts/assert-stack-workflows.mjs';
+	const files = `${stack} workflow-files`;
+	const environments = `${stack} workflow-environments`;
+	const local = `${files}\n${environments}`;
+
+	it.each([
+		['missing', 'echo skipped'],
+		['duplicate', files],
+		['extra argument', `${files} workflow-environments`],
+		['dynamic mode', `${stack} "$MODE"`],
+		['comment', `${stack} # workflow-environments`],
+		['masked failure', `${environments} || true`],
+		['wrong launcher', environments.replace('node ', './')],
+	])('rejects %s in the environment check', (_, command) => {
+		const result = run(local, `- run: ${files}\n- run: ${command}`);
+		expect(result.status).toBe(1);
+		expect(result.output).toContain('workflow-environments');
+	});
+
+	it('requires both explicit modes locally and in CI', () => {
+		const ci = `- run: ${environments}\n- run: ${files}`;
+		expect(run(local, `- run: ${environments}`).output).toContain('workflow-files');
+		expect(run(files, ci).status).toBe(1);
+		expect(run(environments, ci).status).toBe(1);
+	});
+
+	it.each([
+		['step', 'if: false'],
+		['job', 'if: false'],
+		['step', 'if: ${{ false }}'],
+		['step', 'continue-on-error: true'],
+		['job', 'continue-on-error: ${{ true }}'],
+		['job', 'if: ${{ github.event_name == "push" }}'],
+		['step', 'continue-on-error: ${{ inputs.optional }}'],
+	])('rejects %s with %s as proof', (scope, property) => {
+		const result = run(local, `jobs:
+  filenames:
+    steps:
+      - run: ${files}
+  environments:
+    ${scope === 'job' ? property : ''}
+    steps:
+      - run: ${environments}
+        ${scope === 'step' ? property : ''}
+`);
+		expect(result.status).toBe(1);
+		expect(result.output).toContain('workflow-environments');
+		expect(result.output).not.toContain('workflow-files');
+		if (/github|inputs/.test(property)) expect(result.output).toContain('unknown');
+	});
+
+	it('accepts active fatal steps with folded and quoted commands', () => {
+		const result = run(local, `jobs:
+  check:
+    if: true
+    continue-on-error: false
+    steps:
+      - run: ${files}
+      - run: ${environments}
+        if: \${{ inputs.optional }}
+      - run: >-
+          env MMS_FOO="two words" ${stack}
+          'workflow-environments' # check
+        if: \${{ true }}
+        continue-on-error: \${{ false }}
+`);
+		expect(result.status).toBe(0);
+	});
+});
+
+describe('wrapper refusal scenarios', () => {
+	const command = 'node scripts/assert-tf-wrapper-refusals.mjs';
+	const cases = ['invalid-stack', 'missing-init', 'wrong-stack', 'wrong-stack-unlock'];
+	const steps = cases.map((name) => `- run: ${command} ${name}`);
+
+	it('accepts four hosted checks for one argument-free local command', () => {
+		expect(run(command, steps.join('\n')).status).toBe(0);
+	});
+
+	it.each(cases)('detects a missing %s scenario', (name) => {
+		const result = run(command, steps.filter((step) => !step.endsWith(name)).join('\n'));
+		expect(result.status).toBe(1);
+		expect(result.output).toContain(name);
 	});
 });
