@@ -141,6 +141,10 @@ it('keeps the six post-build commands in CI and local checks', () => {
 	expect(local.slice(buildLine).filter((line) => checks.includes(line))).toEqual(checks);
 });
 
+function fixtureEnvironment(root: string) {
+	return { HOME: root, GIT_CONFIG_NOSYSTEM: '1', PATH: process.env['PATH'] };
+}
+
 describe('release output', () => {
 	let root: string;
 
@@ -149,15 +153,11 @@ describe('release output', () => {
 		writeFileSync(join(root, file), text);
 	}
 
-	function environment() {
-		return { HOME: root, GIT_CONFIG_NOSYSTEM: '1', PATH: process.env['PATH'] };
-	}
-
 	beforeEach(() => {
 		root = mkdtempSync(join(tmpdir(), 'release-'));
 		execFileSync('git', ['init', '-q', '--template=', '-b', 'main'], {
 			cwd: root,
-			env: environment(),
+			env: fixtureEnvironment(root),
 		});
 		mkdirSync(join(root, 'scripts/lib'), { recursive: true });
 		for (const command of [...checks, 'scripts/lib/lint.sh']) {
@@ -200,7 +200,7 @@ describe('release output', () => {
 		const node = command.startsWith('node ');
 		const result = spawnSync(node ? process.execPath : command, node ? [command.slice(5)] : [], {
 			cwd: root,
-			env: environment(),
+			env: fixtureEnvironment(root),
 			encoding: 'utf8',
 		});
 		if (result.error) throw result.error;
