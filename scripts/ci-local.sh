@@ -166,7 +166,7 @@ section "node: webauthn_demo lambda unit tests"
 # runner; the handler stubs out DynamoDB so no AWS calls happen. devDeps
 # (the @aws-sdk/* packages bundled at runtime by Lambda) are installed
 # locally for the import to resolve.
-(cd infra/lambdas/webauthn_demo && npm ci >/dev/null 2>&1)
+(cd infra/lambdas/webauthn_demo && npm ci --ignore-scripts --include=dev)
 # --experimental-test-module-mocks: verify-success.test.mjs mocks the
 # @simplewebauthn/server crypto boundary via mock.module to drive the
 # verified:true path. --disable-warning=ExperimentalWarning suppresses the

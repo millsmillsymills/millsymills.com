@@ -250,11 +250,8 @@ jobs:
 
       - name: Install lambda dependencies
         working-directory: infra/lambdas/webauthn_demo
-        # `npm ci` (not `--omit=dev`) so the @aws-sdk/* packages bundled at
-        # runtime by Lambda are available to the local test import. The
-        # production bundle is built by Terraform's null_resource via
-        # `npm ci --omit=dev --ignore-scripts` in an isolated builder.
-        run: npm ci
+        # Handler tests import the AWS SDK packages Lambda supplies in production.
+        run: npm ci --ignore-scripts --include=dev
 
       - name: Run handler unit tests
         # --experimental-test-module-mocks: verify-success.test.mjs mocks the
