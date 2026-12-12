@@ -27,8 +27,14 @@ check_strict_mode() {
 }
 
 scripts=()
-directory='([^[:blank:]]*/)?'
-env_prefix="(${directory}env[[:blank:]]+(-S[[:blank:]]+)?)?"
+# In SHELL=/bin/bash the equals sign precedes the first slash, unlike /opt/v=2/bin/bash.
+directory='([^=/[:blank:]]*/([^[:blank:]]*/)?)?'
+gap='[[:blank:]]+'
+split='(-S[[:blank:]]*|--split-string=)'
+clear="((-i|--ignore-environment|-)${gap})?"
+value="(\"[^\"]*\"|'[^']*'|[^[:blank:]\"']*)"
+assignments="([a-zA-Z_][a-zA-Z0-9_]*=${value}${gap})*"
+env_prefix="(${directory}env${gap}(${split}${clear}(--${gap})?${assignments})?)?"
 bash_path="^#![[:blank:]]*${env_prefix}${directory}bash([[:blank:]]|$)"
 while IFS= read -r -d '' record; do
 	header=${record%%$'\t'*}

@@ -76,6 +76,12 @@ it.each([
 	['-', '#!/bin/bash', './-'],
 	['env-absolute', '#!/usr/bin/env /bin/bash', 'env-absolute'],
 	['split-absolute', '#!/usr/bin/env -S /bin/bash -eu', 'split-absolute'],
+	['clear', '#!/usr/bin/env -S -i bash', 'clear'],
+	['assign', '#!/usr/bin/env -S LANG=C bash -eu', 'assign'],
+	['both', '#!/usr/bin/env -S -i PATH=/bin MODE="two words" /bin/bash', 'both'],
+	['long', "#!/usr/bin/env --split-string=--ignore-environment -- X='a b' bash", 'long'],
+	['empty', '#!/usr/bin/env -S - X= /bin/bash', 'empty'],
+	['equals', '#!/opt/version=2/bin/bash', 'equals'],
 ])('passes the tracked script %s to both tools as a file', (file, shebang, expected) => {
 	const script = `${shebang}\nset -euo pipefail\nexit 99\n`;
 	writeFileSync(join(root, file), script, { mode: 0o755 });
@@ -86,6 +92,20 @@ it.each([
 		const args = readFileSync(join(root, `${tool}.args`), 'utf8').split('\0');
 		expect(args.filter((arg) => arg === expected)).toHaveLength(1);
 		expect(args).not.toContain('-');
+	}
+});
+
+it.each([
+	'#!/usr/bin/env -S -i python bash',
+	'#!/usr/bin/env -S COMMAND=/bin/bash',
+	'#!/usr/bin/env -S MESSAGE="use bash here" sh',
+])('excludes a non-Bash interpreter even when it mentions bash in %s', (shebang) => {
+	writeFileSync(join(root, 'extensionless'), `${shebang}\nexit 99\n`);
+	const result = run();
+	expect(result.status, result.stderr).toBe(0);
+	for (const tool of ['shellcheck', 'shfmt']) {
+		const args = readFileSync(join(root, `${tool}.args`), 'utf8').split('\0');
+		expect(args).not.toContain('extensionless');
 	}
 });
 
