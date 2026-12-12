@@ -73,11 +73,13 @@ rewrite_query() {
 	local query
 	# Balance nested arguments, including list_value(...) for multi-bucket queries.
 	query=$(perl -0777 -ne '
-		my $count = s/\bread_parquet\s*(\((?:[^()]|(?1))*\))/fake_logs/gsi;
+		die "$ARGV: reserved source name\n" if /__ci_(parquet|edges)/i;
+		my $count = s/\bFROM\s+\Kread_parquet\s*(\((?:[^()]|(?1))*\))/__ci_parquet/gsi;
 		die "$ARGV: expected one Parquet source\n" if $count != 1 || /\bread_parquet\b/i;
 		if ($ARGV =~ /\/geography\.sql$/) {
-			s{read_csv\(\x27scripts/analytics/edge-locations\.csv\x27, header = true\)}
-			 {fake_locations} or die "$ARGV: expected the edge lookup\n";
+			my $edge = qr{read_csv\(\x27scripts/analytics/edge-locations\.csv\x27, header = true\)};
+			$count = s/\bJOIN\s+\K$edge/__ci_edges/gi;
+			die "$ARGV: expected one edge lookup\n" if $count != 1 || /\bread_csv\b/i;
 		}
 		print;
 	' "$1") || return 1
@@ -86,6 +88,19 @@ rewrite_query() {
 	query=${query//<since_ts>/2026-01-01 12:00:00}
 	query=${query//<days>/30}
 	printf '%s' "${query//<path>/\/example\/}"
+}
+
+SCHEMA="$CLASSIFY_SQL $FAKE_SCHEMA CREATE TEMP VIEW fake_logs AS SELECT * FROM sentinel;"
+
+# A string or comment can contain a source call. Only a bound table reference
+# gives this catalog error when the other sources are available.
+require_binding() {
+	local missing=$1 query=$2 message
+	if message=$(run_sql "$SCHEMA EXPLAIN $query" 2>&1) ||
+		[[ $message != "Catalog Error: Table with name $missing does not exist!"* ]]; then
+		printf '%s requires an executable %s reference\n' "$file" "$missing" >&2
+		exit 1
+	fi
 }
 
 check_sessions() {
@@ -116,13 +131,17 @@ for file in "${queries[@]}"; do
 		printf 'Expected a nonempty query file at %s\n' "$file" >&2
 		exit 1
 	fi
-	rewritten=$(rewrite_query "$file")
-	plan=$(run_sql "$CLASSIFY_SQL $FAKE_SCHEMA
-		CREATE TEMP VIEW fake_logs AS SELECT * FROM sentinel;
-		EXPLAIN ANALYZE $rewritten")
+	query=$(rewrite_query "$file")
+	with_logs=${query//__ci_parquet/fake_logs}
+	rewritten=${with_logs//__ci_edges/fake_locations}
+	plan=$(run_sql "$SCHEMA EXPLAIN ANALYZE $rewritten")
 	if [[ -z $plan ]]; then
 		printf 'DuckDB returned no plan for %s\n' "$file" >&2
 		exit 1
+	fi
+	require_binding __ci_parquet "${query//__ci_edges/fake_locations}"
+	if [[ $file == */geography.sql ]]; then
+		require_binding __ci_edges "$with_logs"
 	fi
 	printf 'Schema check passed for %s\n' "$file"
 	if [[ $file == */deep-sessions.sql ]]; then
