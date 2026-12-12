@@ -22,11 +22,26 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(fixture, { recursive: true, force: true }));
 
-function run(local: string, workflow: string) {
-	writeFileSync(join(fixture, 'scripts/ci-local.sh'), local);
+const stack = 'node scripts/assert-stack-workflows.mjs';
+const files = `${stack} workflow-files`;
+const environments = `${stack} workflow-environments`;
+
+function withStackChecks(local: string, workflow: string) {
+	const stackJob = `  stack:
+    steps:
+      - run: ${files}
+      - run: ${environments}`;
+	return check(`${local}\n${files}\n${environments}`, `${workflowDocument(workflow)}\n${stackJob}`);
+}
+
+function workflowDocument(workflow: string) {
 	const steps = workflow.split('\n').map((line) => `      ${line}`).join('\n');
-	const document = workflow.startsWith('jobs:') ? workflow : `jobs:\n  check:\n    steps:\n${steps}`;
-	writeFileSync(join(fixture, '.github/workflows/ci.yml'), document);
+	return workflow.startsWith('jobs:') ? workflow : `jobs:\n  check:\n    steps:\n${steps}`;
+}
+
+function check(local: string, workflow: string) {
+	writeFileSync(join(fixture, 'scripts/ci-local.sh'), local);
+	writeFileSync(join(fixture, '.github/workflows/ci.yml'), workflowDocument(workflow));
 	const result = spawnSync('bash', [join(fixture, 'scripts/assert-ci-mirrors-local.sh')], {
 		encoding: 'utf8',
 	});
@@ -35,7 +50,7 @@ function run(local: string, workflow: string) {
 
 describe('CI assert inventory', () => {
 	it('accepts active inline and block run commands', () => {
-		const result = run('./scripts/assert-a.sh\nnode scripts/assert-b.mjs\n', `jobs:
+		const result = withStackChecks('./scripts/assert-a.sh\nnode scripts/assert-b.mjs\n', `jobs:
   check:
     steps:
       - run: ./scripts/assert-a.sh
@@ -45,7 +60,7 @@ describe('CI assert inventory', () => {
           node scripts/assert-b.mjs mode
 `);
 		expect(result.status).toBe(0);
-		expect(result.output).toContain('all 2 assert scripts');
+		expect(result.output).toContain('all 3 assert scripts');
 	});
 
 	it.each([
@@ -56,7 +71,7 @@ describe('CI assert inventory', () => {
 		'- run: echo checked # ./scripts/assert-a.sh',
 		'- run: echo checked\n  env:\n    EXPECTED: ./scripts/assert-a.sh',
 	])('rejects a workflow that only mentions the script: %s', (workflow) => {
-		const result = run('./scripts/assert-a.sh', workflow);
+		const result = withStackChecks('./scripts/assert-a.sh', workflow);
 		expect(result.status).toBe(1);
 		expect(result.output).toContain('scripts/assert-a.sh');
 		expect(result.output).toContain('no active run step');
@@ -68,14 +83,14 @@ describe('CI assert inventory', () => {
 		"env MMS_FOO='two words' node scripts/assert-b.sh",
 	])('does not lose env-prefixed local calls: %s', (command) => {
 		const local = `./scripts/assert-a.sh\n${command}`;
-		const missing = run(local, '- run: ./scripts/assert-a.sh');
+		const missing = withStackChecks(local, '- run: ./scripts/assert-a.sh');
 		expect(missing.status).toBe(1);
 		expect(missing.output).toContain('scripts/assert-b.sh');
-		expect(run(local, `- run: ./scripts/assert-a.sh\n- run: ${command}`).status).toBe(0);
+		expect(withStackChecks(local, `- run: ./scripts/assert-a.sh\n- run: ${command}`).status).toBe(0);
 	});
 
 	it('accepts quoted YAML commands and ignores local comments and output strings', () => {
-		const result = run(
+		const result = withStackChecks(
 			'# ./scripts/assert-missing.sh\necho "./scripts/assert-other.sh"\n./scripts/assert-a.sh',
 			'- run: "./scripts/assert-a.sh" # check\n',
 		);
@@ -83,7 +98,7 @@ describe('CI assert inventory', () => {
 	});
 
 	it('does not consume sibling metadata as part of a run block', () => {
-		const result = run('./scripts/assert-a.sh', `- run: |
+		const result = withStackChecks('./scripts/assert-a.sh', `- run: |
     echo checked
   name: ./scripts/assert-a.sh
 `);
@@ -91,7 +106,7 @@ describe('CI assert inventory', () => {
 	});
 
 	it('fails clearly when no invocations are extracted', () => {
-		const result = run('# no checks\necho done', '- run: echo done');
+		const result = check('# no checks\necho done', '- run: echo done');
 		expect(result.status).toBe(1);
 		expect(result.output).toContain('extracted zero assert invocations');
 	});
@@ -102,18 +117,19 @@ describe('CI assert inventory', () => {
 			'    steps:\n      - run: echo checked',
 		'- name: |\n    description\n    run: ./scripts/assert-a.sh\n  run: echo checked',
 	])('rejects metadata and folded non-execution: %s', (workflow) => {
-		const result = run('./scripts/assert-a.sh', workflow);
+		const result = withStackChecks('./scripts/assert-a.sh', workflow);
 		expect(result.status).toBe(1);
 		expect(result.output).toContain('no active run step');
 	});
 
 	it('accepts a folded command that actually invokes an assert', () => {
 		const folded = '- run: >-\n    node\n    scripts/assert-a.mjs';
-		expect(run('node scripts/assert-a.mjs', folded).status).toBe(0);
+		expect(withStackChecks('node scripts/assert-a.mjs', folded).status).toBe(0);
 	});
 
 	it('rejects malformed YAML instead of guessing at run lines', () => {
-		const result = run('./scripts/assert-a.sh', '- run: ./scripts/assert-a.sh\n  run: echo checked');
+		const invalid = '- run: ./scripts/assert-a.sh\n  run: echo checked';
+		const result = withStackChecks('./scripts/assert-a.sh', invalid);
 		expect(result.status).toBe(1);
 		expect(result.output).toContain('invalid YAML');
 	});
@@ -125,8 +141,8 @@ describe('CI assert inventory', () => {
 			"const ALLOWLIST = new Set(['scripts/assert-local.sh']);",
 		));
 		const local = './scripts/assert-local.sh\n./scripts/assert-a.sh';
-		expect(run(local, '- run: ./scripts/assert-a.sh').status).toBe(0);
-		const missing = run(local, '- run: echo checked');
+		expect(withStackChecks(local, '- run: ./scripts/assert-a.sh').status).toBe(0);
+		const missing = withStackChecks(local, '- run: echo checked');
 		expect(missing.status).toBe(1);
 		expect(missing.output).toContain('scripts/assert-a.sh');
 		expect(missing.output).not.toContain('scripts/assert-local.sh runs');
@@ -134,9 +150,6 @@ describe('CI assert inventory', () => {
 });
 
 describe('stack workflow modes', () => {
-	const stack = 'node scripts/assert-stack-workflows.mjs';
-	const files = `${stack} workflow-files`;
-	const environments = `${stack} workflow-environments`;
 	const local = `${files}\n${environments}`;
 
 	it.each([
@@ -148,16 +161,28 @@ describe('stack workflow modes', () => {
 		['masked failure', `${environments} || true`],
 		['wrong launcher', environments.replace('node ', './')],
 	])('rejects %s in the environment check', (_, command) => {
-		const result = run(local, `- run: ${files}\n- run: ${command}`);
+		const result = check(local, `- run: ${files}\n- run: ${command}`);
 		expect(result.status).toBe(1);
 		expect(result.output).toContain('workflow-environments');
 	});
 
 	it('requires both explicit modes locally and in CI', () => {
 		const ci = `- run: ${environments}\n- run: ${files}`;
-		expect(run(local, `- run: ${environments}`).output).toContain('workflow-files');
-		expect(run(files, ci).status).toBe(1);
-		expect(run(environments, ci).status).toBe(1);
+		expect(check(local, `- run: ${environments}`).output).toContain('workflow-files');
+		expect(check(files, ci).status).toBe(1);
+		expect(check(environments, ci).status).toBe(1);
+	});
+
+	it.each([
+		'',
+		`- run: ${files}\n- run: ${environments}\n  if: false`,
+		`- run: ${files}\n- run: ${environments}`,
+	])('rejects losing both local modes even with another mirrored check and %s', (steps) => {
+		const other = './scripts/assert-a.sh';
+		const result = check(other, `- run: ${other}\n${steps}`);
+		expect(result.status).toBe(1);
+		expect(result.output).toContain('workflow-files');
+		expect(result.output).toContain('workflow-environments');
 	});
 
 	it.each([
@@ -169,7 +194,7 @@ describe('stack workflow modes', () => {
 		['job', 'if: ${{ github.event_name == "push" }}'],
 		['step', 'continue-on-error: ${{ inputs.optional }}'],
 	])('rejects %s with %s as proof', (scope, property) => {
-		const result = run(local, `jobs:
+		const result = check(local, `jobs:
   filenames:
     steps:
       - run: ${files}
@@ -186,7 +211,7 @@ describe('stack workflow modes', () => {
 	});
 
 	it('accepts active fatal steps with folded and quoted commands', () => {
-		const result = run(local, `jobs:
+		const result = check(local, `jobs:
   check:
     if: true
     continue-on-error: false
@@ -210,11 +235,11 @@ describe('wrapper refusal scenarios', () => {
 	const steps = cases.map((name) => `- run: ${command} ${name}`);
 
 	it('accepts four hosted checks for one argument-free local command', () => {
-		expect(run(command, steps.join('\n')).status).toBe(0);
+		expect(withStackChecks(command, steps.join('\n')).status).toBe(0);
 	});
 
 	it.each(cases)('detects a missing %s scenario', (name) => {
-		const result = run(command, steps.filter((step) => !step.endsWith(name)).join('\n'));
+		const result = withStackChecks(command, steps.filter((step) => !step.endsWith(name)).join('\n'));
 		expect(result.status).toBe(1);
 		expect(result.output).toContain(name);
 	});

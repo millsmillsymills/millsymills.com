@@ -99,12 +99,10 @@ try {
 	if (!local.size) throw new Error(`extracted zero assert invocations from ${LOCAL}`);
 	const scripts = new Set([...local].map((check) => check.split(' ')[0]));
 	const { active, unknown } = hostedChecks(readFileSync(WORKFLOW, 'utf8'));
-	if (scripts.has(STACK)) {
-		for (const mode of STACK_MODES) {
-			if (!local.has(`${STACK} ${mode}`)) throw new Error(`${LOCAL} is missing ${STACK} ${mode}`);
-		}
-	}
 	const errors = [];
+	for (const mode of STACK_MODES) {
+		if (!local.has(`${STACK} ${mode}`)) errors.push(`${LOCAL} is missing ${STACK} ${mode}`);
+	}
 	for (const check of local) {
 		if (ALLOWLIST.has(check) || active.has(check)) continue;
 		const reason = unknown.has(check) ? 'unknown condition or failure policy' : 'no active run step';
