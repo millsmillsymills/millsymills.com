@@ -23,7 +23,16 @@ const checks = [
 ];
 
 type Step = { name?: string; run?: string; uses?: string; id?: string };
-type Job = { steps: Step[]; needs?: string | string[]; permissions?: Record<string, string> };
+type Job = {
+	steps: Step[];
+	needs?: string | string[];
+	permissions?: Record<string, string>;
+	if?: boolean | string;
+};
+
+function condition(job: Job) {
+	return typeof job.if === 'string' ? job.if.replace(/\s+/g, ' ') : job.if;
+}
 
 function workflow(file: string) {
 	const document = parseDocument(readFileSync(file, 'utf8'));
@@ -32,13 +41,17 @@ function workflow(file: string) {
 }
 
 const deploy = workflow('.github/workflows/deploy.yml');
-const { build, provenance, deploy: publish } = deploy.jobs as {
-	build: Job;
-	provenance: Job;
-	deploy: Job;
-};
+const { build, provenance, deploy: publish, retry, 'notify-failure': notify } = deploy.jobs as
+	Record<'build' | 'provenance' | 'deploy' | 'retry' | 'notify-failure', Job>;
 const sbom = build.steps.findIndex((step) => step.uses?.startsWith('anchore/sbom-action@'));
 const tar = 'tar -czf dist.tar.gz dist/';
+// The hash step must not rebuild or replace the checked archive.
+const hash = [
+	'set -euo pipefail',
+	'hashes=$(sha256sum dist.tar.gz | base64 -w0)',
+	'echo "hashes=${hashes}" >> "$GITHUB_OUTPUT"',
+	'',
+].join('\n');
 
 it('validates the final dist in the read-only build before packaging', () => {
 	expect(build.permissions).toEqual({ contents: 'read' });
@@ -60,7 +73,7 @@ it('validates the final dist in the read-only build before packaging', () => {
 		},
 		...checks.map((run) => ({ run })),
 		{ run: tar },
-		{ id: 'hash', run: expect.stringContaining('sha256sum dist.tar.gz') },
+		{ id: 'hash', run: hash },
 		{
 			uses: expect.stringMatching(/^actions\/upload-artifact@/),
 			with: expect.objectContaining({ path: 'dist.tar.gz' }),
@@ -70,6 +83,49 @@ it('validates the final dist in the read-only build before packaging', () => {
 	expect(publish.needs).toEqual(['build', 'provenance']);
 	expect(provenance).not.toHaveProperty('if');
 	expect(publish).not.toHaveProperty('if');
+});
+
+it('keeps scheduled, manual and retry releases on the same build path', () => {
+	expect(deploy.on).toEqual({
+		schedule: [{ cron: '0 3 1 * *' }],
+		workflow_dispatch: {
+			inputs: { is_retry: expect.objectContaining({ type: 'boolean', default: false }) },
+		},
+	});
+	expect(build).not.toHaveProperty('needs');
+	expect(condition(build)).toBe(
+		"${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || " +
+			"(github.event.workflow_run.conclusion == 'success' && " +
+			"github.event.workflow_run.head_branch == 'main') }}",
+	);
+
+	for (const job of [retry, notify]) {
+		expect(job).toBeDefined();
+		expect(job).not.toHaveProperty('continue-on-error');
+		expect(job.steps).toHaveLength(1);
+		expect(job.steps[0]).not.toHaveProperty('if');
+		expect(job.steps[0]).not.toHaveProperty('continue-on-error');
+	}
+	expect(retry.needs).toEqual(['build', 'provenance', 'deploy']);
+	expect(condition(retry)).toBe(
+		"${{ always() && contains(needs.*.result, 'failure') && github.event_name == 'schedule' }}",
+	);
+	expect(retry.steps[0]?.run?.trim().split('\n').at(-1)).toBe(
+		'gh workflow run deploy.yml --repo "$REPO" --ref main -f is_retry=true',
+	);
+	expect(notify.needs).toEqual(['build', 'provenance', 'deploy', 'retry']);
+	expect(condition(notify)).toBe(
+		"${{ always() && ( (github.event_name == 'schedule' && needs.retry.result == 'failure') || " +
+			"(github.event_name == 'workflow_dispatch' && github.event.inputs.is_retry == 'true' && " +
+			"contains(needs.*.result, 'failure')) ) }}",
+	);
+	expect(notify.steps[0]?.run?.trim().split('\n').slice(-5)).toEqual([
+		'if [ -n "$existing" ]; then',
+		'  gh issue comment "$existing" --repo "$REPO" --body "$body"',
+		'else',
+		'  gh issue create --repo "$REPO" --title "$title" --label "$label" --body "$body"',
+		'fi',
+	]);
 });
 
 it('keeps the six post-build commands in CI and local checks', () => {
@@ -155,7 +211,7 @@ describe('release output', () => {
 		const calls: string[] = [];
 		for (const { run, id, uses } of build.steps.slice(sbom + 1)) {
 			if (run === tar) calls.push('tar');
-			else if (id === 'hash') calls.push('hash');
+			else if (id === 'hash' && run === hash) calls.push('hash');
 			else if (uses?.startsWith('actions/upload-artifact@')) calls.push('upload');
 			else {
 				const result = runCheck(run);
