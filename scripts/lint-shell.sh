@@ -27,7 +27,9 @@ check_strict_mode() {
 }
 
 scripts=()
-bash_path='^#![[:blank:]]*([^[:blank:]]*/)?(env[[:blank:]]+(-S[[:blank:]]+)?)?bash([[:blank:]]|$)'
+directory='([^[:blank:]]*/)?'
+env_prefix="(${directory}env[[:blank:]]+(-S[[:blank:]]+)?)?"
+bash_path="^#![[:blank:]]*${env_prefix}${directory}bash([[:blank:]]|$)"
 while IFS= read -r -d '' record; do
 	header=${record%%$'\t'*}
 	path=${record#*$'\t'}
@@ -58,6 +60,10 @@ while IFS= read -r -d '' record; do
 	# Sourced libraries must not change the caller's shell options.
 	if [[ $header == 100755* || ($first == '#!'* && $path != scripts/lib/*) ]]; then
 		check_strict_mode "$path"
+	fi
+	# Both tools read stdin for a bare dash, even after the end of options.
+	if [[ $path == - ]]; then
+		path=./-
 	fi
 	scripts+=("$path")
 done <"$inventory"

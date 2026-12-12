@@ -72,6 +72,23 @@ it('passes all tracked Bash inputs to both tools exactly once without executing 
 	}
 });
 
+it.each([
+	['-', '#!/bin/bash', './-'],
+	['env-absolute', '#!/usr/bin/env /bin/bash', 'env-absolute'],
+	['split-absolute', '#!/usr/bin/env -S /bin/bash -eu', 'split-absolute'],
+])('passes the tracked script %s to both tools as a file', (file, shebang, expected) => {
+	const script = `${shebang}\nset -euo pipefail\nexit 99\n`;
+	writeFileSync(join(root, file), script, { mode: 0o755 });
+	execFileSync('git', ['add', '--', file], { cwd: root, env });
+	const result = run();
+	expect(result.status, result.stderr).toBe(0);
+	for (const tool of ['shellcheck', 'shfmt']) {
+		const args = readFileSync(join(root, `${tool}.args`), 'utf8').split('\0');
+		expect(args.filter((arg) => arg === expected)).toHaveLength(1);
+		expect(args).not.toContain('-');
+	}
+});
+
 it.each(['shellcheck', 'shfmt'])('refuses a missing %s before lint starts', (tool) => {
 	rmSync(join(root, 'bin', tool));
 	symlinkSync('/usr/bin/dirname', join(root, 'bin/dirname'));
