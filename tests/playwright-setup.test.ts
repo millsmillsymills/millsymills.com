@@ -137,6 +137,7 @@ it('uses the local CI build once', () => {
 	const script = readFileSync('scripts/ci-local.sh', 'utf8');
 	const lines = script.split('\n').map((line) => line.trim());
 	expect(lines.filter((line) => relevant.test(line))).toEqual([build, runner]);
+	expect(lines.indexOf('export CI=true')).toBeGreaterThan(lines.indexOf(runner));
 });
 
 it('uses the hosted CI build once and requires the browser tests', () => {
