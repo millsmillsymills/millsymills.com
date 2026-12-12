@@ -77,6 +77,12 @@ function workflowJobs(source) {
 	return Object.values(jobs);
 }
 
+function stepChecks(run) {
+	// Other commands can exit early or treat an assertion as data in a heredoc.
+	const commands = run.split('\n').filter((line) => !/^\s*(?:#|$)/.test(line));
+	return commands.length === 1 ? checks(commands[0], false) : [];
+}
+
 function hostedChecks(source) {
 	const found = { active: new Set(), unknown: new Set() };
 	for (const job of workflowJobs(source)) {
@@ -85,9 +91,7 @@ function hostedChecks(source) {
 			if (typeof step?.run !== 'string') continue;
 			const state = eligibility(job, step);
 			if (state === 'disabled') continue;
-			for (const line of step.run.split('\n')) {
-				for (const check of checks(line, false)) found[state].add(check);
-			}
+			for (const check of stepChecks(step.run)) found[state].add(check);
 		}
 	}
 	return found;

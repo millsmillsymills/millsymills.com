@@ -70,6 +70,8 @@ describe('CI assert inventory', () => {
 		'- run: echo "./scripts/assert-a.sh"',
 		'- run: echo checked # ./scripts/assert-a.sh',
 		'- run: echo checked\n  env:\n    EXPECTED: ./scripts/assert-a.sh',
+		'- run: |\n    exit 0\n    ./scripts/assert-a.sh',
+		'- run: |\n    cat <<EOF\n    ./scripts/assert-a.sh\n    EOF',
 	])('rejects a workflow that only mentions the script: %s', (workflow) => {
 		const result = withStackChecks('./scripts/assert-a.sh', workflow);
 		expect(result.status).toBe(1);
@@ -159,6 +161,8 @@ describe('stack workflow modes', () => {
 		['dynamic mode', `${stack} "$MODE"`],
 		['comment', `${stack} # workflow-environments`],
 		['masked failure', `${environments} || true`],
+		['early exit', `|\n    exit 0\n    ${environments}`],
+		['conditional block', `|\n    if false; then\n      ${environments}\n    fi`],
 		['wrong launcher', environments.replace('node ', './')],
 	])('rejects %s in the environment check', (_, command) => {
 		const result = check(local, `- run: ${files}\n- run: ${command}`);
