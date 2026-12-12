@@ -148,8 +148,8 @@ best-effort and can include browser-UA-spoofing scanners.
    SQL to DuckDB. If the query needs a URI-prefix bind value, reference
    `<path>` — `run.sh` then requires the operator to pass a path positional
    after `<days>` (and refuses one for queries that don't reference `<path>`).
-3. Run `./scripts/analytics/lint-queries.sh` to catch column-name typos against
-   the fake schema (no AWS calls).
+3. Stage the new file, add its name to the expected list in `lint-queries.sh`, then
+   run `./scripts/analytics/lint-queries.sh` to check the query against synthetic data.
 4. Smoke against prod: `./scripts/analytics/run.sh millsymills <question> 7`.
 
 The queries are deliberately small and self-contained. Don't build a "query
@@ -236,11 +236,14 @@ Glue table over the existing Parquet, point Athena at it, run.
 
 ## CI
 
-`scripts/ci-local.sh` runs:
+Local CI requires DuckDB CLI 2.0.1 on PATH. Hosted CI verifies the Linux archive
+checksum and runs the same check as an advisory step pending hosted validation.
 
-- `shellcheck` + `shfmt -d` over `run.sh` and `lint-queries.sh`
-- `lint-queries.sh` parse-checks every `queries/*.sql` against a fake schema.
-  Gated on local `duckdb` install; skipped silently if absent.
+`./scripts/analytics/lint-queries.sh` checks the tracked queries against synthetic logs
+and edge locations in memory with external access disabled. For `deep-sessions`,
+three distinct assets from one human must yield one group. The third asset counts
+at the cutoff or later. Two assets, a duplicate second asset, requests split
+across IPs and a declared bot must yield no groups.
 
 No end-to-end smoke in CI (no prod credentials on CI runners by design).
 Manual smoke: `./scripts/analytics/run.sh millsymills top-urls 7`.
