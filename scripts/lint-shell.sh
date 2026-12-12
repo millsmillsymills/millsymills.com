@@ -26,16 +26,37 @@ check_strict_mode() {
 	fi
 }
 
+split_env_runs_bash() {
+	local rest=$1 word='' options=yes
+	# Adjacent quoted and unquoted fragments form one argument. Never evaluate their contents.
+	local fragment="^(\"([^\"]*)\"|'([^']*)'|([^[:blank:]\"']+))"
+	while [[ $rest =~ $fragment ]]; do
+		word+=${BASH_REMATCH[2]}${BASH_REMATCH[3]}${BASH_REMATCH[4]}
+		rest=${rest:${#BASH_REMATCH[0]}}
+		if [[ -n $rest ]]; then
+			[[ $rest =~ ^[[:blank:]]+ ]] || continue
+			rest=${rest:${#BASH_REMATCH[0]}}
+		fi
+		case "$word" in
+			-i | --ignore-environment | - | --)
+				[[ $options == yes ]] || return 1
+				if [[ $word == -- ]]; then options=no; fi
+				;;
+			*=*) options=no ;;
+			bash | */bash) return 0 ;;
+			*) return 1 ;;
+		esac
+		word=''
+	done
+	return 1
+}
+
 scripts=()
 # In SHELL=/bin/bash the equals sign precedes the first slash, unlike /opt/v=2/bin/bash.
 directory='([^=/[:blank:]]*/([^[:blank:]]*/)?)?'
-gap='[[:blank:]]+'
-split='(-S[[:blank:]]*|--split-string=)'
-clear="((-i|--ignore-environment|-)${gap})?"
-value="(\"[^\"]*\"|'[^']*'|[^[:blank:]\"']*)"
-assignments="([a-zA-Z_][a-zA-Z0-9_]*=${value}${gap})*"
-env_prefix="(${directory}env${gap}(${split}${clear}(--${gap})?${assignments})?)?"
-bash_path="^#![[:blank:]]*${env_prefix}${directory}bash([[:blank:]]|$)"
+env_path="${directory}env[[:blank:]]+"
+split_env="^#![[:blank:]]*${env_path}(-S[[:blank:]]*|--split-string=)"
+bash_path="^#![[:blank:]]*(${env_path})?${directory}bash([[:blank:]]|$)"
 while IFS= read -r -d '' record; do
 	header=${record%%$'\t'*}
 	path=${record#*$'\t'}
@@ -57,7 +78,9 @@ while IFS= read -r -d '' record; do
 	if [[ $first == '#!' ]]; then
 		IFS= read -r -n 256 first <"$path" || [[ -n $first ]] || first=''
 	fi
-	if [[ $first == '#!'* ]]; then
+	if [[ $first =~ $split_env ]]; then
+		split_env_runs_bash "${first:${#BASH_REMATCH[0]}}" || continue
+	elif [[ $first == '#!'* ]]; then
 		[[ $first =~ $bash_path ]] || continue
 	elif [[ $path != *.sh && $path != *.bash ]]; then
 		continue

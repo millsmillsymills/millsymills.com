@@ -82,6 +82,9 @@ it.each([
 	['long', "#!/usr/bin/env --split-string=--ignore-environment -- X='a b' bash", 'long'],
 	['empty', '#!/usr/bin/env -S - X= /bin/bash', 'empty'],
 	['equals', '#!/opt/version=2/bin/bash', 'equals'],
+	['mixed', '#!/usr/bin/env -S -i PATH="/usr/bin":/bin bash', 'mixed'],
+	['quoted', '#!/usr/bin/env -S -i "/bin/bash"', 'quoted'],
+	['parts', "#!/usr/bin/env -S 'LANG=C' '/bin/'ba'sh' -eu", 'parts'],
 ])('passes the tracked script %s to both tools as a file', (file, shebang, expected) => {
 	const script = `${shebang}\nset -euo pipefail\nexit 99\n`;
 	writeFileSync(join(root, file), script, { mode: 0o755 });
@@ -99,6 +102,12 @@ it.each([
 	'#!/usr/bin/env -S -i python bash',
 	'#!/usr/bin/env -S COMMAND=/bin/bash',
 	'#!/usr/bin/env -S MESSAGE="use bash here" sh',
+	'#!/usr/bin/env -S -i PATH="/usr/bin":/bin "python" bash',
+	'#!/usr/bin/env -S -i "COMMAND=/bin/bash" sh',
+	'#!/usr/bin/env -S -i "bash"ful',
+	'#!/usr/bin/env -S -i "bash',
+	'#!/usr/bin/env -S -- -i bash',
+	'#!/usr/bin/env COMMAND=/bin/bash',
 ])('excludes a non-Bash interpreter even when it mentions bash in %s', (shebang) => {
 	writeFileSync(join(root, 'extensionless'), `${shebang}\nexit 99\n`);
 	const result = run();
@@ -129,8 +138,12 @@ it.each([
 	expectNoTools();
 });
 
-it('requires strict mode before a standalone script runs its first command', () => {
-	writeFileSync(join(root, 'extensionless'), '#!/bin/bash\nexit 99\nset -euo pipefail\n');
+it.each([
+	'#!/bin/bash',
+	'#!/usr/bin/env -S -i PATH="/usr/bin":/bin bash',
+	'#!/usr/bin/env -S -i "/bin/bash"',
+])('requires strict mode before the first command with %s', (shebang) => {
+	writeFileSync(join(root, 'extensionless'), `${shebang}\nexit 99\nset -euo pipefail\n`);
 	const result = run();
 	expect(result.status).toBe(1);
 	expect(result.stderr).toContain('extensionless');
