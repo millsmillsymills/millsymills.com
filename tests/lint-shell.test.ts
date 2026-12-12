@@ -78,6 +78,9 @@ it.each([
 	['split-absolute', '#!/usr/bin/env -S /bin/bash -eu', 'split-absolute'],
 	['clear', '#!/usr/bin/env -S -i bash', 'clear'],
 	['unset', '#!/usr/bin/env -S -u DEMO /bin/bash', 'unset'],
+	['prefix', '#!/usr/bin/env -iS -u DEMO /bin/bash', 'prefix'],
+	['leading', '#!/usr/bin/env --split-string=  -u DEMO /bin/bash', 'leading'],
+	['spacing', '#!/usr/bin/env -S -u\tDEMO\v/bin/bash\f-e', 'spacing'],
 	['joined', '#!/usr/bin/env -S -uDEMO bash -eu', 'joined'],
 	['clustered', '#!/usr/bin/env -S -iu DEMO bash', 'clustered'],
 	['combined', '#!/usr/bin/env -S -iuDEMO bash', 'combined'],
@@ -112,14 +115,12 @@ it.each([
 	'#!/usr/bin/env -S -- -u DEMO bash',
 	'#!/usr/bin/env -S COMMAND=demo -u NAME bash',
 	'#!/usr/bin/env -S -u bash',
-	'#!/usr/bin/env -S -u',
 	'#!/usr/bin/env -S --unset=bash sh',
 	'#!/usr/bin/env -S COMMAND=/bin/bash',
 	'#!/usr/bin/env -S MESSAGE="use bash here" sh',
 	'#!/usr/bin/env -S -i PATH="/usr/bin":/bin "python" bash',
 	'#!/usr/bin/env -S -i "COMMAND=/bin/bash" sh',
 	'#!/usr/bin/env -S -i "bash"ful',
-	'#!/usr/bin/env -S -i "bash',
 	'#!/usr/bin/env -S -- -i bash',
 	'#!/usr/bin/env COMMAND=/bin/bash',
 ])('excludes a non-Bash interpreter even when it mentions bash in %s', (shebang) => {
@@ -132,12 +133,43 @@ it.each([
 	}
 });
 
-it('refuses an unknown env option before lint starts', () => {
-	writeFileSync(join(root, 'extensionless'), '#!/usr/bin/env -S --unknown NAME bash\n');
+it.each([
+	'#!/usr/bin/env -S -u DEMO\\_/bin/bash',
+	'#!/usr/bin/env -S -u DEMO /bin/bash\\_-e',
+	'#!/usr/bin/env -S -u DEMO /bin/bash\\cignored',
+	'#!/usr/bin/env -S -u DEMO ${MYBASH}',
+	'#!/usr/bin/env --split-string=-u DEMO "/bin/ba${SUFFIX}"',
+	'#!/usr/bin/env -S -i "bash',
+	"#!/usr/bin/env -S -u DEMO /bin/ba'sh",
+	'#!/usr/bin/env -S -u',
+])('refuses unsupported or malformed env splitting in %s', (shebang) => {
+	writeFileSync(join(root, 'extensionless'), `${shebang}\nexit 99\n`);
+	const result = run({ MYBASH: '/bin/bash', SUFFIX: 'sh' });
+	expect(result.status).toBe(1);
+	expect(result.stderr).toContain('extensionless');
+	expect(result.stderr).toContain('Cannot parse env split string');
+	expectNoTools();
+});
+
+it.each([
+	'#!/usr/bin/env -S --unknown NAME bash',
+	'#!/usr/bin/env -vS -u DEMO bash',
+])('refuses an unsupported env option before lint starts in %s', (shebang) => {
+	writeFileSync(join(root, 'extensionless'), `${shebang}\n`);
 	const result = run();
 	expect(result.status).toBe(1);
 	expect(result.stderr).toContain('extensionless');
 	expect(result.stderr).toContain('Unsupported env option');
+	expectNoTools();
+});
+
+it('rejects an env shebang when the interpreter falls outside the read limit', () => {
+	const shebang = `#!/usr/bin/env -S -u ${'x'.repeat(250)} /bin/bash`;
+	writeFileSync(join(root, 'extensionless'), `${shebang}\nexit 99\n`);
+	const result = run();
+	expect(result.status).toBe(1);
+	expect(result.stderr).toContain('extensionless');
+	expect(result.stderr).toContain('env shebang exceeds');
 	expectNoTools();
 });
 

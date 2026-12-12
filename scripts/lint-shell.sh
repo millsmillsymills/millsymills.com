@@ -26,6 +26,11 @@ check_strict_mode() {
 	fi
 }
 
+reject_env() {
+	printf '%s in %s. Use a literal interpreter in the shebang.\n' "$1" "$path" >&2
+	exit 1
+}
+
 env_runs_bash() {
 	local option
 	while [[ ${1-} == -* ]]; do
@@ -36,13 +41,10 @@ env_runs_bash() {
 			- | -i | --ignore-environment | -u?* | -iu?* | --unset=*) ;;
 			-u | -iu | --unset)
 				# The variable name can itself be "bash".
-				(($#)) || return 1
+				(($#)) || reject_env 'Cannot parse env split string'
 				shift
 				;;
-			*)
-				printf 'Unsupported env option in %s. Check the shebang.\n' "$path" >&2
-				exit 1
-				;;
+			*) reject_env 'Unsupported env option' ;;
 		esac
 	done
 	while [[ ${1-} == *=* ]]; do shift; done
@@ -52,26 +54,34 @@ env_runs_bash() {
 split_env_runs_bash() {
 	local rest=$1 word=''
 	local -a words=()
+	# env can expand variables or turn an escape into an argument boundary.
+	case "$rest" in
+		*\\* | *"\${"*) reject_env 'Cannot parse env split string' ;;
+	esac
 	# Adjacent quoted and unquoted fragments form one argument. Never evaluate their contents.
-	local fragment="^(\"([^\"]*)\"|'([^']*)'|([^[:blank:]\"']+))"
+	local fragment="^(\"([^\"]*)\"|'([^']*)'|([^[:space:]\"']+))"
 	while [[ $rest =~ $fragment ]]; do
 		word+=${BASH_REMATCH[2]}${BASH_REMATCH[3]}${BASH_REMATCH[4]}
 		rest=${rest:${#BASH_REMATCH[0]}}
 		if [[ -n $rest ]]; then
-			[[ $rest =~ ^[[:blank:]]+ ]] || continue
+			[[ $rest =~ ^[[:space:]]+ ]] || continue
 			rest=${rest:${#BASH_REMATCH[0]}}
 		fi
 		words+=("$word")
 		word=''
 	done
+	[[ -z $rest ]] || reject_env 'Cannot parse env split string'
 	((${#words[@]})) && env_runs_bash "${words[@]}"
 }
 
 scripts=()
+shebang_limit=256
 # In SHELL=/bin/bash the equals sign precedes the first slash, unlike /opt/v=2/bin/bash.
 directory='([^=/[:blank:]]*/([^[:blank:]]*/)?)?'
 env_path="${directory}env[[:blank:]]+"
-split_env="^#![[:blank:]]*${env_path}(-S[[:blank:]]*|--split-string=)"
+env_prefix="^#![[:blank:]]*${env_path}"
+split_env="${env_prefix}(-i*S|--split-string=)[[:space:]]*"
+env_option="${env_prefix}-"
 bash_path="^#![[:blank:]]*(${env_path})?${directory}bash([[:blank:]]|$)"
 while IFS= read -r -d '' record; do
 	header=${record%%$'\t'*}
@@ -92,10 +102,14 @@ while IFS= read -r -d '' record; do
 	# A declared interpreter takes precedence over the filename.
 	IFS= read -r -n 2 first <"$path" || [[ -n $first ]] || first=''
 	if [[ $first == '#!' ]]; then
-		IFS= read -r -n 256 first <"$path" || [[ -n $first ]] || first=''
+		IFS= read -r -n "$((shebang_limit + 1))" first <"$path" || [[ -n $first ]] || first=''
 	fi
-	if [[ $first =~ $split_env ]]; then
+	if [[ $first =~ $env_prefix ]] && ((${#first} > shebang_limit)); then
+		reject_env "env shebang exceeds $shebang_limit characters"
+	elif [[ $first =~ $split_env ]]; then
 		split_env_runs_bash "${first:${#BASH_REMATCH[0]}}" || continue
+	elif [[ $first =~ $env_option ]]; then
+		reject_env 'Unsupported env option'
 	elif [[ $first == '#!'* ]]; then
 		[[ $first =~ $bash_path ]] || continue
 	elif [[ $path != *.sh && $path != *.bash ]]; then
