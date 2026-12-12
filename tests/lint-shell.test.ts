@@ -1,42 +1,109 @@
-import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import {
+	copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync,
+	rmSync, symlinkSync, writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 
+const shell = '#!/usr/bin/env bash\nset -euo pipefail\nexit 99\n';
+const standalone = [
+	'scripts/assert-new.sh', 'scripts/verify-live.sh', 'scripts/smoke-new.sh',
+	'scripts/analytics/run.sh', 'scripts/analytics/lint-queries.sh',
+	'extensionless', 'scripts/tool with spaces', 'scripts/tool\nwith newline.sh',
+	'-prefixed.sh',
+];
+const helpers = ['scripts/lib/lint.sh', 'scripts/lib/space name.bash'];
 let root: string;
+let env: NodeJS.ProcessEnv;
+
+function stub(name: string, command: string) {
+	const script = `#!/bin/bash\nset -euo pipefail\n${command}\n`;
+	writeFileSync(join(root, 'bin', name), script, { mode: 0o755 });
+}
+
 beforeEach(() => {
 	root = mkdtempSync(join(tmpdir(), 'shell-lint-'));
+	env = { HOME: root, TMPDIR: root, PATH: `${root}/bin:/usr/bin:/bin`, LINT_ROOT: root };
 	mkdirSync(join(root, 'scripts/analytics'), { recursive: true });
+	mkdirSync(join(root, 'scripts/lib'));
 	mkdirSync(join(root, 'bin'));
 	copyFileSync('scripts/lint-shell.sh', join(root, 'scripts/lint-shell.sh'));
-	for (const name of ['assert-new.sh', 'verify-live.sh', 'smoke-new.sh', 'analytics/run.sh', 'analytics/lint-queries.sh']) {
-		// Running any input would fail: the gate must only inspect these files.
-		writeFileSync(join(root, 'scripts', name), 'exit 99\n');
-	}
+	for (const file of standalone) writeFileSync(join(root, file), shell, { mode: 0o755 });
+	writeFileSync(join(root, 'scripts/tool with spaces'), shell.replace('env bash', 'env -S bash'));
+	writeFileSync(join(root, 'scripts/lib/lint.sh'), '#!/bin/bash\nexit 99\n');
+	writeFileSync(join(root, 'scripts/lib/space name.bash'), 'exit 99\n');
+	writeFileSync(join(root, 'ignored.txt'), 'echo "#!/bin/bash"\n');
+	writeFileSync(join(root, 'not-bash.sh'), '#!/bin/sh\nexit 99\n');
+	symlinkSync('extensionless', join(root, 'link.sh'));
+	execFileSync('git', ['init', '--quiet'], { cwd: root, env });
+	execFileSync('git', ['add', '--all'], { cwd: root, env });
+	writeFileSync(join(root, 'scripts/assert-untracked.sh'), shell);
 	for (const tool of ['shellcheck', 'shfmt']) {
-		writeFileSync(join(root, 'bin', tool), `#!/bin/bash\nprintf '%s\\n' "$@" > "$LINT_ROOT/${tool}.args"\nexit "\${${tool.toUpperCase()}_STATUS:-0}"\n`, { mode: 0o755 });
+		stub(tool, `printf '%s\\0' "$@" >> "$LINT_ROOT/${tool}.args"
+exit "\${${tool.toUpperCase()}_STATUS:-0}"`);
 	}
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
+
 function run(extra = {}) {
 	return spawnSync('/bin/bash', [join(root, 'scripts/lint-shell.sh')], {
-		cwd: tmpdir(), encoding: 'utf8',
-		env: { ...process.env, PATH: `${root}/bin:/usr/bin:/bin`, LINT_ROOT: root, ...extra },
+		cwd: tmpdir(), encoding: 'utf8', env: { ...env, ...extra },
 	});
 }
-it('includes newly added assertions and verifiers without executing them, from any cwd', () => {
-	expect(run().status).toBe(0);
+
+function expectNoTools() {
 	for (const tool of ['shellcheck', 'shfmt']) {
-		const args = readFileSync(join(root, `${tool}.args`), 'utf8');
-		for (const file of ['assert-new.sh', 'verify-live.sh', 'smoke-new.sh', 'analytics/run.sh', 'analytics/lint-queries.sh', 'lint-shell.sh']) {
-			expect(args.split('\n')).toContain(`scripts/${file}`);
-		}
+		expect(existsSync(join(root, `${tool}.args`))).toBe(false);
+	}
+}
+
+it('passes all tracked Bash inputs to both tools exactly once without executing them', () => {
+	const result = run();
+	expect(result.status, result.stderr).toBe(0);
+	const paths = [...standalone, ...helpers, 'scripts/lint-shell.sh'].sort();
+	for (const tool of ['shellcheck', 'shfmt']) {
+		const args = readFileSync(join(root, `${tool}.args`), 'utf8').split('\0');
+		const flags = tool === 'shellcheck'
+			? ['-x', '-s', 'bash', '--']
+			: ['-ci', '-ln', 'bash', '-d', '--'];
+		expect(args).toEqual([...flags, ...paths, '']);
 	}
 });
-it('fails when shellcheck rejects an input', () => {
+
+it.each(['shellcheck', 'shfmt'])('refuses a missing %s before lint starts', (tool) => {
+	rmSync(join(root, 'bin', tool));
+	symlinkSync('/usr/bin/dirname', join(root, 'bin/dirname'));
+	const result = run({ PATH: join(root, 'bin') });
+	expect(result.status).toBe(1);
+	expect(result.stderr).toContain(tool);
+	expectNoTools();
+});
+
+it.each([
+	'exit 0',
+	"printf '100755 abc 0\\tscripts/assert-new.sh\\0partial'",
+	"printf '100644 abc 0\\tmissing.sh\\0'",
+	"printf '100755 abc 0\\tscripts/assert-new.sh\\0'; exit 17",
+])('rejects an empty or failed Git selection (%s)', (command) => {
+	stub('git', command);
+	expect(run().status).not.toBe(0);
+	expectNoTools();
+});
+
+it('requires strict mode before a standalone script runs its first command', () => {
+	writeFileSync(join(root, 'extensionless'), '#!/bin/bash\nexit 99\nset -euo pipefail\n');
+	const result = run();
+	expect(result.status).toBe(1);
+	expect(result.stderr).toContain('extensionless');
+	expectNoTools();
+});
+
+it('propagates a ShellCheck failure', () => {
 	expect(run({ SHELLCHECK_STATUS: '17' }).status).toBe(17);
 });
-it('fails when shfmt rejects an input', () => {
+
+it('propagates a shfmt failure', () => {
 	expect(run({ SHFMT_STATUS: '18' }).status).toBe(18);
 });

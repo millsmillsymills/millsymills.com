@@ -1,15 +1,71 @@
 #!/usr/bin/env bash
-# Static checks only: never execute assertion or live verification scripts.
+# Static checks only. Never execute assertion or live verification scripts.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
 for tool in shellcheck shfmt; do
 	if ! command -v "$tool" >/dev/null 2>&1; then
-		printf '%s not on PATH; install with brew install %s\n' "$tool" "$tool" >&2
+		printf '%s not on PATH. Install with brew install %s\n' "$tool" "$tool" >&2
 		exit 1
 	fi
 done
-scripts=(scripts/lint-shell.sh scripts/analytics/run.sh scripts/analytics/lint-queries.sh scripts/smoke-*.sh scripts/assert-*.sh scripts/verify-*.sh)
-# Follow the annotated shared lint helper; lint sourced code as well.
-shellcheck -x "${scripts[@]}"
-# Indent case patterns to match the repository's existing shell style.
-shfmt -ci -d "${scripts[@]}"
+
+# Read the entire Git result first. Process substitution would lose producer errors.
+inventory=$(mktemp "${TMPDIR:-/tmp}/site-shell.XXXXXXXX")
+trap 'unlink "$inventory"' EXIT
+git ls-files --stage -z >"$inventory"
+
+check_strict_mode() {
+	if ! awk '
+		/^[[:space:]]*(#|$)/ { next }
+		{ ok = /^set -euo pipefail([[:space:]]+#.*)?[[:space:]]*$/; exit }
+		END { exit !ok }
+	' <"$1"; then
+		printf '%s must start with set -euo pipefail\n' "$1" >&2
+		exit 1
+	fi
+}
+
+scripts=()
+bash_path='^#![[:blank:]]*([^[:blank:]]*/)?(env[[:blank:]]+(-S[[:blank:]]+)?)?bash([[:blank:]]|$)'
+while IFS= read -r -d '' record; do
+	header=${record%%$'\t'*}
+	path=${record#*$'\t'}
+	case "$header" in
+		120000* | 160000*) continue ;; # Symlinks and submodule entries.
+		100644*" 0" | 100755*" 0") ;;
+		*)
+			printf 'Unexpected Git entry for %s\n' "$path" >&2
+			exit 1
+			;;
+	esac
+	if [[ ! -f $path || ! -r $path || -L $path ]]; then
+		printf 'Cannot inspect tracked file %s\n' "$path" >&2
+		exit 1
+	fi
+
+	# A declared interpreter takes precedence over the filename.
+	IFS= read -r -n 2 first <"$path" || [[ -n $first ]] || first=''
+	if [[ $first == '#!' ]]; then
+		IFS= read -r -n 256 first <"$path" || [[ -n $first ]] || first=''
+	fi
+	if [[ $first == '#!'* ]]; then
+		[[ $first =~ $bash_path ]] || continue
+	elif [[ $path != *.sh && $path != *.bash ]]; then
+		continue
+	fi
+
+	# Sourced libraries must not change the caller's shell options.
+	if [[ $header == 100755* || ($first == '#!'* && $path != scripts/lib/*) ]]; then
+		check_strict_mode "$path"
+	fi
+	scripts+=("$path")
+done <"$inventory"
+
+if [[ -n $record || ${#scripts[@]} -eq 0 ]]; then
+	printf 'Incomplete or empty tracked Bash inventory\n' >&2
+	exit 1
+fi
+
+shellcheck -x -s bash -- "${scripts[@]}"
+shfmt -ci -ln bash -d -- "${scripts[@]}"

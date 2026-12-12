@@ -55,8 +55,8 @@ fi
 # this works for any algorithm (13/ECDSA-P256 fits in fields 4-5;
 # 14/ECDSA-P384 spans 4-6; etc.).
 read -r FLAGS ALGO PUBKEY <<<"$(
-	dig +short DNSKEY "$FQDN" @"$ZONE_NS" \
-		| awk '$1==257 {flags=$1; algo=$3; key=""; for(i=4;i<=NF;i++) key=key $i; print flags, algo, key; exit}'
+	dig +short DNSKEY "$FQDN" @"$ZONE_NS" |
+		awk '$1==257 {flags=$1; algo=$3; key=""; for(i=4;i<=NF;i++) key=key $i; print flags, algo, key; exit}'
 )"
 if [[ -z "${PUBKEY:-}" || "$FLAGS" != "257" ]]; then
 	printf 'error: no KSK (DNSKEY flags=257) returned for %s @%s. Is Route53 signing the zone yet?\n' "$FQDN" "$ZONE_NS" >&2

@@ -17,10 +17,10 @@ OUT_DIR="public/.well-known/openpgpkey"
 # Extract the WKD zbase32 hash from GPG. --with-wkd-hash prints the hash line
 # near the UID in the format '<32-char-zbase32>@millsymills.com'. Grab the
 # first one that matches the expected shape.
-HASH=$(gpg --with-wkd-hash --list-keys "$UID_EMAIL" \
-	| grep -oE '\b[ybndrfg8ejkmcpqxot1uwisza345h769]{32}@' \
-	| head -1 \
-	| sed 's/@$//')
+HASH=$(gpg --with-wkd-hash --list-keys "$UID_EMAIL" |
+	grep -oE '\b[ybndrfg8ejkmcpqxot1uwisza345h769]{32}@' |
+	head -1 |
+	sed 's/@$//')
 
 if [[ -z "$HASH" ]]; then
 	echo "error: could not extract WKD hash for $UID_EMAIL — is the key in your keyring?" >&2

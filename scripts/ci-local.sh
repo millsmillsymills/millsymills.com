@@ -95,8 +95,8 @@ section "node: playwright e2e"
 # Install the chromium binary if the local cache is empty (idempotent — a
 # warm cache makes this a no-op). `--with-deps` is skipped locally because
 # it sudo-installs system packages; CI uses --with-deps.
-if [ ! -d "${PLAYWRIGHT_BROWSERS_PATH:-$HOME/Library/Caches/ms-playwright}" ] \
-	&& [ ! -d "${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}" ]; then
+if [ ! -d "${PLAYWRIGHT_BROWSERS_PATH:-$HOME/Library/Caches/ms-playwright}" ] &&
+	[ ! -d "${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}" ]; then
 	npx playwright install chromium
 fi
 npm run test:e2e
@@ -205,7 +205,7 @@ bash scripts/lint-shell.sh
 # running it ad-hoc isn't blocked), and that silent-skip is the wrong posture
 # for the gate. Matches the shellcheck/shfmt fail-loud posture above.
 if ! command -v duckdb >/dev/null 2>&1; then
-	printf '\033[1;31m✗ duckdb not on PATH; install with `brew install duckdb`\033[0m\n' >&2
+	printf "\033[1;31m✗ duckdb not on PATH; install with \`brew install duckdb\`\033[0m\n" >&2
 	exit 1
 fi
 ./scripts/analytics/lint-queries.sh
@@ -217,7 +217,7 @@ section "actions: zizmor"
 # trust model authenticates the published `vX.Y.Z` tag itself, so the
 # tag-pin there is deliberate.
 if ! command -v zizmor >/dev/null 2>&1; then
-	printf '\033[1;31m✗ zizmor not on PATH; install with `brew install zizmor` (macOS) or `cargo install zizmor`\033[0m\n' >&2
+	printf "\033[1;31m✗ zizmor not on PATH; install with \`brew install zizmor\` (macOS) or \`cargo install zizmor\`\033[0m\n" >&2
 	exit 1
 fi
 zizmor --min-severity medium .github/workflows/
