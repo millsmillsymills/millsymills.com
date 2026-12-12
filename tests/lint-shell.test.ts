@@ -77,6 +77,12 @@ it.each([
 	['env-absolute', '#!/usr/bin/env /bin/bash', 'env-absolute'],
 	['split-absolute', '#!/usr/bin/env -S /bin/bash -eu', 'split-absolute'],
 	['clear', '#!/usr/bin/env -S -i bash', 'clear'],
+	['unset', '#!/usr/bin/env -S -u DEMO /bin/bash', 'unset'],
+	['joined', '#!/usr/bin/env -S -uDEMO bash -eu', 'joined'],
+	['clustered', '#!/usr/bin/env -S -iu DEMO bash', 'clustered'],
+	['combined', '#!/usr/bin/env -S -iuDEMO bash', 'combined'],
+	['long-unset', '#!/usr/bin/env --split-string=--unset DEMO bash', 'long-unset'],
+	['repeated', '#!/usr/bin/env -S -i --unset=A -u "B C" -- X=1 "/bin/bash"', 'repeated'],
 	['assign', '#!/usr/bin/env -S LANG=C bash -eu', 'assign'],
 	['both', '#!/usr/bin/env -S -i PATH=/bin MODE="two words" /bin/bash', 'both'],
 	['long', "#!/usr/bin/env --split-string=--ignore-environment -- X='a b' bash", 'long'],
@@ -100,6 +106,14 @@ it.each([
 
 it.each([
 	'#!/usr/bin/env -S -i python bash',
+	'#!/usr/bin/env -S -u bash python',
+	'#!/usr/bin/env -S --unset /bin/bash sh',
+	'#!/usr/bin/env -S -u DEMO python bash',
+	'#!/usr/bin/env -S -- -u DEMO bash',
+	'#!/usr/bin/env -S COMMAND=demo -u NAME bash',
+	'#!/usr/bin/env -S -u bash',
+	'#!/usr/bin/env -S -u',
+	'#!/usr/bin/env -S --unset=bash sh',
 	'#!/usr/bin/env -S COMMAND=/bin/bash',
 	'#!/usr/bin/env -S MESSAGE="use bash here" sh',
 	'#!/usr/bin/env -S -i PATH="/usr/bin":/bin "python" bash',
@@ -116,6 +130,15 @@ it.each([
 		const args = readFileSync(join(root, `${tool}.args`), 'utf8').split('\0');
 		expect(args).not.toContain('extensionless');
 	}
+});
+
+it('refuses an unknown env option before lint starts', () => {
+	writeFileSync(join(root, 'extensionless'), '#!/usr/bin/env -S --unknown NAME bash\n');
+	const result = run();
+	expect(result.status).toBe(1);
+	expect(result.stderr).toContain('extensionless');
+	expect(result.stderr).toContain('Unsupported env option');
+	expectNoTools();
 });
 
 it.each(['shellcheck', 'shfmt'])('refuses a missing %s before lint starts', (tool) => {
@@ -140,6 +163,8 @@ it.each([
 
 it.each([
 	'#!/bin/bash',
+	'#!/usr/bin/env -S -u DEMO /bin/bash',
+	'#!/usr/bin/env -S --unset=DEMO bash',
 	'#!/usr/bin/env -S -i PATH="/usr/bin":/bin bash',
 	'#!/usr/bin/env -S -i "/bin/bash"',
 ])('requires strict mode before the first command with %s', (shebang) => {
@@ -147,6 +172,7 @@ it.each([
 	const result = run();
 	expect(result.status).toBe(1);
 	expect(result.stderr).toContain('extensionless');
+	expect(result.stderr).toContain('must start with set -euo pipefail');
 	expectNoTools();
 });
 

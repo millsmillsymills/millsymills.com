@@ -26,8 +26,32 @@ check_strict_mode() {
 	fi
 }
 
+env_runs_bash() {
+	local option
+	while [[ ${1-} == -* ]]; do
+		option=$1
+		shift
+		case "$option" in
+			--) break ;;
+			- | -i | --ignore-environment | -u?* | -iu?* | --unset=*) ;;
+			-u | -iu | --unset)
+				# The variable name can itself be "bash".
+				(($#)) || return 1
+				shift
+				;;
+			*)
+				printf 'Unsupported env option in %s. Check the shebang.\n' "$path" >&2
+				exit 1
+				;;
+		esac
+	done
+	while [[ ${1-} == *=* ]]; do shift; done
+	[[ ${1-} == bash || ${1-} == */bash ]]
+}
+
 split_env_runs_bash() {
-	local rest=$1 word='' options=yes
+	local rest=$1 word=''
+	local -a words=()
 	# Adjacent quoted and unquoted fragments form one argument. Never evaluate their contents.
 	local fragment="^(\"([^\"]*)\"|'([^']*)'|([^[:blank:]\"']+))"
 	while [[ $rest =~ $fragment ]]; do
@@ -37,18 +61,10 @@ split_env_runs_bash() {
 			[[ $rest =~ ^[[:blank:]]+ ]] || continue
 			rest=${rest:${#BASH_REMATCH[0]}}
 		fi
-		case "$word" in
-			-i | --ignore-environment | - | --)
-				[[ $options == yes ]] || return 1
-				if [[ $word == -- ]]; then options=no; fi
-				;;
-			*=*) options=no ;;
-			bash | */bash) return 0 ;;
-			*) return 1 ;;
-		esac
+		words+=("$word")
 		word=''
 	done
-	return 1
+	((${#words[@]})) && env_runs_bash "${words[@]}"
 }
 
 scripts=()
