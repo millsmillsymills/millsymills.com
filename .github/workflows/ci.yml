@@ -133,13 +133,10 @@ jobs:
       - name: Install Playwright browsers (chromium)
         # Skip `--with-deps` because GitHub-hosted ubuntu-24.04 already
         # ships every shared library Chromium needs (~5s vs ~45s for apt).
-        run: npx playwright install chromium
+        run: node_modules/.bin/playwright install --only-shell chromium
 
       - name: Test (playwright e2e)
-        # Deep-link suite drives the prebuilt dist/ via `astro preview`,
-        # so it runs after Build. Playwright's webServer block boots
-        # preview on 127.0.0.1:4321 for the duration of the run.
-        run: npm run test:e2e
+        run: node_modules/.bin/playwright test --project=chromium
 
       # ---- post-build asserts (consume dist/) ----
       - name: Assert no stray inline scripts outside the CSP allowlist

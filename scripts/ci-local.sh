@@ -84,6 +84,8 @@ npm run test
 ok "npm run test"
 
 section "node: build"
+# Exercise the deploy build guard that requires a resolvable commit.
+export CI=true
 npm run build
 ok "npm run build"
 
@@ -92,14 +94,7 @@ node scripts/assert-no-stray-inline-scripts.mjs
 ok "no executable inline script in dist/ falls outside the CSP"
 
 section "node: playwright e2e"
-# Install the chromium binary if the local cache is empty (idempotent — a
-# warm cache makes this a no-op). `--with-deps` is skipped locally because
-# it sudo-installs system packages; CI uses --with-deps.
-if [ ! -d "${PLAYWRIGHT_BROWSERS_PATH:-$HOME/Library/Caches/ms-playwright}" ] &&
-	[ ! -d "${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}" ]; then
-	npx playwright install chromium
-fi
-npm run test:e2e
+node_modules/.bin/playwright test --project=chromium
 ok "playwright e2e"
 
 section "node: assert fonts present + no Google Fonts leakage"
@@ -123,10 +118,6 @@ section "node: assert MTA-STS policy present + well-formed"
 ok "dist/.well-known/mta-sts.txt matches source mode + RFC 8461 shape"
 
 section "node: astro check"
-# Set CI=true so astro.config.mjs's CI guard is exercised locally — under
-# CI it refuses to ship a build whose git SHA can't be resolved (the
-# /privacy/ attestation footer depends on it).
-export CI=true
 # Prefer the `check` script if defined; otherwise fall back to npx.
 if node -e "process.exit(require('./package.json').scripts.check ? 0 : 1)" 2>/dev/null; then
 	npm run check
