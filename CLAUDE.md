@@ -54,6 +54,8 @@ npm run check        # astro check (typecheck .astro + .ts)
 
 ## Terraform notes
 
+- WebAuthn Lambda delivery uses `python3 scripts/build-webauthn-package.py` before plan/apply (`scripts/tf.sh` runs it automatically). It requires Python 3, Node 22+ and npm, installs production dependencies with lifecycle scripts disabled in a temporary directory, and writes a deterministic, content-addressed ZIP under `infra/.terraform/webauthn/`. Source, lockfile and builder changes invalidate the path; direct Terraform plans fail clearly if the matching artifact is absent. `fmt`/`validate` do not build packages. Keep the ZIP with a saved plan and do not replace it between plan/apply. Existing runtime dependencies are pure JavaScript; introducing native dependencies requires a Lambda-compatible Linux ARM64 build environment. Static-site deploy does not deploy this Lambda. Removing the old install-only null_resource requires a reviewed infrastructure plan, but does not delete any AWS resource.
+
 - Primary AWS region is `us-west-2` (set in `infra/variables.tf`'s `aws_region` default and reaffirmed per stack in `infra/stacks/<stack>.tfvars`). The state bucket lives in `us-west-2` too — see `infra/stacks/<stack>.backend.hcl`.
 - ACM certificate, DNSSEC KMS keys, and CloudFront-logs delivery are pinned to us-east-1 via the `aws.us_east_1` provider alias in `main.tf` (CloudFront / Route53 DNSSEC service constraints). These are unaffected by the primary-region setting.
 - Route53 hosted zone for millsymills.com must exist before running `terraform apply` (data source lookup, not managed)
@@ -183,6 +185,17 @@ The canonical site URL is hardcoded as `site:` in `astro.config.mjs` (single sta
 
 - PRs merge via **squash** (`gh pr merge <N> --squash`). Commit messages on `main` follow `<type>(<scope>): <summary> (#<pr>)` as a single squashed line.
 - Before filing a PR from a long-lived feature branch: `git merge origin/main` into the branch first so any upstream changes that landed against your work get reviewed + fixed in the same PR, not as a follow-up.
+
+## Interactive PR review
+
+Use Contrarian to challenge material claims about correctness, integration, or safety in
+benign manual reviews, especially for public PRs. Invoke `contrarian:contrarian` in Codex or
+`/contrarian:contrarian` in Claude Code. Scope each check to the claim and the exact commit
+under review. Record the commit SHA, how to reproduce each countercheck, its result, and
+what it did not cover.
+
+If the skill is unavailable, say so and run an independent, bounded check against the same
+commit. Keep the existing review checks, approvals, and holds.
 
 ## Agent skills
 

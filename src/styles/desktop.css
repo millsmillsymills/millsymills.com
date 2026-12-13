@@ -540,13 +540,19 @@ a {
 /* ------------------------------------------------------------------ */
 
 .window {
+	--window-min-width: 280px;
+	--window-min-height: 180px;
+	--window-viewport-margin-x: 16px;
+	--window-viewport-margin-top: 16px;
+	--window-viewport-margin-bottom: 80px;
+
 	position: absolute;
 	display: flex;
 	flex-direction: column;
-	min-width: 280px;
-	min-height: 180px;
-	max-width: calc(100vw - 32px);
-	max-height: calc(100vh - 96px);
+	min-width: var(--window-min-width);
+	min-height: var(--window-min-height);
+	max-width: calc(100vw - 2 * var(--window-viewport-margin-x));
+	max-height: calc(100vh - var(--window-viewport-margin-top) - var(--window-viewport-margin-bottom));
 	background: var(--window-bg);
 	color: var(--ink-primary);
 	border: var(--chrome-border-width) solid var(--neon-cyan);
@@ -560,10 +566,10 @@ a {
 }
 
 .window--maximized {
-	top: 16px !important;
-	left: 16px !important;
-	width: calc(100vw - 32px) !important;
-	height: calc(100vh - 80px) !important;
+	top: var(--window-viewport-margin-top) !important;
+	left: var(--window-viewport-margin-x) !important;
+	width: calc(100vw - 2 * var(--window-viewport-margin-x)) !important;
+	height: calc(100vh - var(--window-viewport-margin-bottom)) !important;
 }
 
 .window__titlebar {

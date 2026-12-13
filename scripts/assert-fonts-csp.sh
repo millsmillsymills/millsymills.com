@@ -119,7 +119,9 @@ if [ -d "$DIST" ]; then
 	#    forms (`//fonts.googleapis.com/...`) too — Astro doesn't
 	#    synthesize those today and CSP would block them anyway, but
 	#    catching them at lint-time is free belt-and-suspenders.
-	if grep -rInIE '(https?:)?//fonts\.(googleapis|gstatic)\.com' "$DIST" >&2; then
+	# The deploy writes the SBOM into dist/ before this check runs; its
+	# dependency metadata can name font hosts without loading a font.
+	if grep -rInIE --exclude='*.spdx.json' '(https?:)?//fonts\.(googleapis|gstatic)\.com' "$DIST" >&2; then
 		printf '  Fix: self-host the offending font under public/fonts/ and update the @font-face src.\n' >&2
 		lint::fatal "CSP drift: $DIST/ contains Google Fonts URLs"
 	fi
@@ -132,7 +134,7 @@ if [ -d "$DIST" ]; then
 	#     a third-party fetch the CSP would block. A self-hosted ref is
 	#     root-relative (`/fonts/x.woff2`) — single leading slash, no
 	#     host — so it can't match the `//host/` form required here.
-	if grep -rInIE "(https?:)?//[A-Za-z0-9_.-]+/[^\"')[:space:]]*\.(woff2?|ttf|otf|eot)\b" "$DIST" >&2; then
+	if grep -rInIE --exclude='*.spdx.json' "(https?:)?//[A-Za-z0-9_.-]+/[^\"')[:space:]]*\.(woff2?|ttf|otf|eot)\b" "$DIST" >&2; then
 		printf '  Fix: self-host the offending font under public/fonts/ and reference it as /fonts/<file>.\n' >&2
 		lint::fatal "CSP drift: $DIST/ references a cross-origin font file"
 	fi

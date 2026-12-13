@@ -19,22 +19,6 @@ import { dispatchClippyTrigger, dispatchPlaySound } from './util/events';
 const STORAGE_KEY = 'mills.desktop.v1';
 const Z_BASE = 100;
 
-// Window geometry guards. These mirror `.window` and `.window--maximized`
-// in src/styles/desktop.css; if you change one side, change the others.
-// CSS is the binding constraint at render time — the JS clamps exist so
-// the inline width/height the resize handler writes never exceeds what
-// CSS will draw, otherwise the cursor decouples from the grip near edges.
-//
-// .window: min-width 280px, min-height 180px,
-//          max-width calc(100vw - 32px), max-height calc(100vh - 96px)
-//   → 16px reserved on each side; 16px top + 80px bottom (taskbar lives
-//     in the bottom strip).
-const WINDOW_MIN_W = 280;
-const WINDOW_MIN_H = 180;
-const VIEWPORT_MARGIN_X = 16;
-const VIEWPORT_MARGIN_TOP = 16;
-const VIEWPORT_MARGIN_BOTTOM = 80;
-
 // Window geometry as a pair (always present together).
 interface Rect {
 	x: number;
@@ -542,6 +526,14 @@ class WindowManager {
 		// in that state, so this is a defense-in-depth check.
 		if (el.classList.contains('window--maximized')) return;
 
+		const style = getComputedStyle(el);
+		const minWidth = readPixelLength(style, '--window-min-width');
+		const minHeight = readPixelLength(style, '--window-min-height');
+		const marginX = readPixelLength(style, '--window-viewport-margin-x');
+		const marginTop = readPixelLength(style, '--window-viewport-margin-top');
+		const marginBottom = readPixelLength(style, '--window-viewport-margin-bottom');
+		if (![minWidth, minHeight, marginX, marginTop, marginBottom].every(Number.isFinite)) return;
+
 		// Bring focus + stop click-through so the resize gesture doesn't also
 		// register as a focus-only pointerdown on parent elements. Don't
 		// preventDefault here — startDrag doesn't either, and `touch-action:
@@ -559,23 +551,17 @@ class WindowManager {
 
 		const onMove = (ev: PointerEvent) => {
 			if (ev.pointerId !== e.pointerId) return;
-			// Upper bound is the *tighter* of two constraints, both of which
-			// CSS will enforce at render time:
-			//   - .window max-width / max-height: viewport - 2 × margin
-			//   - right/bottom edge: viewport - rect.{left,top} - margin
-			// Take min so the inline style we write never exceeds what CSS
-			// will draw — otherwise the rendered box stops growing while the
-			// cursor keeps moving and the grip decouples from the pointer.
+			// A window near the origin can hit the CSS size cap before its edges hit the margins.
 			const widthMax = Math.min(
-				window.innerWidth - 2 * VIEWPORT_MARGIN_X,
-				window.innerWidth - rect.left - VIEWPORT_MARGIN_X,
+				window.innerWidth - 2 * marginX,
+				window.innerWidth - rect.left - marginX,
 			);
 			const heightMax = Math.min(
-				window.innerHeight - VIEWPORT_MARGIN_TOP - VIEWPORT_MARGIN_BOTTOM,
-				window.innerHeight - rect.top - VIEWPORT_MARGIN_BOTTOM,
+				window.innerHeight - marginTop - marginBottom,
+				window.innerHeight - rect.top - marginBottom,
 			);
-			const w = clamp(startW + (ev.clientX - startX), WINDOW_MIN_W, widthMax);
-			const h = clamp(startH + (ev.clientY - startY), WINDOW_MIN_H, heightMax);
+			const w = clamp(startW + (ev.clientX - startX), minWidth, widthMax);
+			const h = clamp(startH + (ev.clientY - startY), minHeight, heightMax);
 			el.style.width = `${w}px`;
 			el.style.height = `${h}px`;
 		};
@@ -630,6 +616,17 @@ class WindowManager {
 	private persist() {
 		saveState(this.state);
 	}
+}
+
+function readPixelLength(style: CSSStyleDeclaration, property: string): number {
+	const value = style.getPropertyValue(property).trim();
+	const length = /^(?:\d+(?:\.\d+)?|\.\d+)px$/i.test(value)
+		? Number.parseFloat(value)
+		: Number.NaN;
+	if (!Number.isFinite(length)) {
+		console.warn(`[mills.desktop] Resize requires a nonnegative pixel value for ${property}`, value);
+	}
+	return length;
 }
 
 function clamp(n: number, lo: number, hi: number): number {
