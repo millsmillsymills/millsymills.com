@@ -148,12 +148,30 @@ jobs:
       # The action also uploads a copy as a workflow artifact (90-day
       # retention) for retroactive lookup. Closes #143.
       - name: Generate SBOM
-        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           path: .
           format: spdx-json
           output-file: dist/.well-known/sbom.spdx.json
           artifact-name: sbom.spdx.json
+
+      - name: Assert no stray inline scripts outside the CSP allowlist
+        run: node scripts/assert-no-stray-inline-scripts.mjs
+
+      - name: Assert fonts present + no Google Fonts leakage
+        run: ./scripts/assert-fonts-csp.sh
+
+      - name: Assert og:image per-app gate
+        run: node scripts/assert-og-image-per-app.mjs
+
+      - name: Assert SRI on every cross-origin asset
+        run: node scripts/assert-sri-on-cross-origin-assets.mjs
+
+      - name: Assert llms.txt enumerates every app + well-known path
+        run: ./scripts/assert-llms-txt-completeness.sh
+
+      - name: Assert MTA-STS policy present + well-formed
+        run: ./scripts/assert-mta-sts-policy.sh
 
       # Tar the dist/ tree so we can sign + attest a single artifact and
       # (in the deploy job) extract it back to sync. Hash the tarball
@@ -278,7 +296,7 @@ jobs:
         run: tar -xzf dist.tar.gz
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       # Keyless sign-blob — Fulcio mints a short-lived cert tied to
       # this job's OIDC token (sub=environment:production), Rekor
@@ -350,7 +368,7 @@ jobs:
           [ "$missing" -eq 0 ] || exit 1
 
       - name: Configure AWS credentials (OIDC)
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}

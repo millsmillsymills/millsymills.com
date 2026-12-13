@@ -68,6 +68,20 @@ jobs:
       - name: Lint shell assertions, verifiers, analytics and smoke scripts
         run: bash scripts/lint-shell.sh
 
+      - name: Check analytics queries on synthetic rows
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          tools=$(mktemp -d "$RUNNER_TEMP/duckdb.XXXXXXXX")
+          release=https://github.com/duckdb/duckdb/releases/download/v2.0.1
+          checksum=b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca
+          curl --proto '=https' --fail --silent --show-error --location \
+            "$release/duckdb-cli-linux-amd64.tar.gz" --output "$tools/duckdb.tar.gz"
+          printf '%s  %s\n' "$checksum" "$tools/duckdb.tar.gz" | sha256sum --check --strict
+          tar -xOzf "$tools/duckdb.tar.gz" duckdb > "$tools/duckdb"
+          chmod 700 "$tools/duckdb"
+          PATH="$tools:$PATH" ./scripts/analytics/lint-queries.sh
+
       # ---- pre-build asserts (no dist/ needed) ----
       - name: Assert icon assets referenced by apps.ts exist
         run: ./scripts/assert-icon-assets-exist.sh
@@ -119,13 +133,10 @@ jobs:
       - name: Install Playwright browsers (chromium)
         # Skip `--with-deps` because GitHub-hosted ubuntu-24.04 already
         # ships every shared library Chromium needs (~5s vs ~45s for apt).
-        run: npx playwright install chromium
+        run: node_modules/.bin/playwright install --only-shell chromium
 
       - name: Test (playwright e2e)
-        # Deep-link suite drives the prebuilt dist/ via `astro preview`,
-        # so it runs after Build. Playwright's webServer block boots
-        # preview on 127.0.0.1:4321 for the duration of the run.
-        run: npm run test:e2e
+        run: node_modules/.bin/playwright test --project=chromium
 
       # ---- post-build asserts (consume dist/) ----
       - name: Assert no stray inline scripts outside the CSP allowlist
@@ -250,11 +261,8 @@ jobs:
 
       - name: Install lambda dependencies
         working-directory: infra/lambdas/webauthn_demo
-        # `npm ci` (not `--omit=dev`) so the @aws-sdk/* packages bundled at
-        # runtime by Lambda are available to the local test import. The
-        # production bundle is built by Terraform's null_resource via
-        # `npm ci --omit=dev --ignore-scripts` in an isolated builder.
-        run: npm ci
+        # Handler tests import the AWS SDK packages Lambda supplies in production.
+        run: npm ci --ignore-scripts --include=dev
 
       - name: Run handler unit tests
         # --experimental-test-module-mocks: verify-success.test.mjs mocks the
