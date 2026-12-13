@@ -155,6 +155,24 @@ jobs:
           output-file: dist/.well-known/sbom.spdx.json
           artifact-name: sbom.spdx.json
 
+      - name: Assert no stray inline scripts outside the CSP allowlist
+        run: node scripts/assert-no-stray-inline-scripts.mjs
+
+      - name: Assert fonts present + no Google Fonts leakage
+        run: ./scripts/assert-fonts-csp.sh
+
+      - name: Assert og:image per-app gate
+        run: node scripts/assert-og-image-per-app.mjs
+
+      - name: Assert SRI on every cross-origin asset
+        run: node scripts/assert-sri-on-cross-origin-assets.mjs
+
+      - name: Assert llms.txt enumerates every app + well-known path
+        run: ./scripts/assert-llms-txt-completeness.sh
+
+      - name: Assert MTA-STS policy present + well-formed
+        run: ./scripts/assert-mta-sts-policy.sh
+
       # Tar the dist/ tree so we can sign + attest a single artifact and
       # (in the deploy job) extract it back to sync. Hash the tarball
       # in the form the SLSA generator expects (`base64(sha256+name+nl)`).

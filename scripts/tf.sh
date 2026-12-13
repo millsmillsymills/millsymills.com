@@ -35,26 +35,26 @@ init_stack() {
 	# Record which stack this working dir is initialized for. Read by
 	# stale_state_guard below. Written AFTER a successful init so a
 	# failed init doesn't leave a stale marker.
-	printf '%s\n' "$STACK" > "$MARKER"
+	printf '%s\n' "$STACK" >"$MARKER"
 }
 
 stale_state_guard() {
 	# Only run for commands that touch remote state.
 	case "$SUBCMD" in
-		apply|destroy|plan|refresh|import|state|output|console|show|force-unlock) ;;
+		apply | destroy | plan | refresh | import | state | output | console | show | force-unlock) ;;
 		*) return 0 ;;
 	esac
 
 	if [[ ! -f "$MARKER" ]]; then
-		printf '\033[1;31mrefusing: %s missing; run `./scripts/tf.sh %s init` first\033[0m\n' "$MARKER" "$STACK" >&2
+		printf "\033[1;31mrefusing: %s missing; run \`./scripts/tf.sh %s init\` first\033[0m\n" "$MARKER" "$STACK" >&2
 		exit 3
 	fi
 
 	local current_stack
-	read -r current_stack < "$MARKER"
+	read -r current_stack <"$MARKER"
 
 	if [[ "$current_stack" != "$STACK" ]]; then
-		printf '\033[1;31mrefusing: infra/.terraform initialized for stack %q, this command targets %q. Run `./scripts/tf.sh %s init` to re-init.\033[0m\n' "$current_stack" "$STACK" "$STACK" >&2
+		printf "\033[1;31mrefusing: infra/.terraform initialized for stack %q, this command targets %q. Run \`./scripts/tf.sh %s init\` to re-init.\033[0m\n" "$current_stack" "$STACK" "$STACK" >&2
 		exit 4
 	fi
 }
@@ -63,7 +63,7 @@ case "$SUBCMD" in
 	init)
 		init_stack "${@:2}"
 		;;
-	plan|apply|destroy|refresh)
+	plan | apply | destroy | refresh)
 		stale_state_guard
 		# Package locally on every delivery, independent of remote null_resource state.
 		if [[ "$SUBCMD" == plan || "$SUBCMD" == apply ]]; then
@@ -85,12 +85,12 @@ case "$SUBCMD" in
 			terraform -chdir=infra "$SUBCMD" -var-file="stacks/${STACK}.tfvars" "${@:2}"
 		fi
 		;;
-	output|state|import|console|show|force-unlock)
+	output | state | import | console | show | force-unlock)
 		# Touch remote state — guard against running against the wrong stack.
 		stale_state_guard
 		terraform -chdir=infra "$@"
 		;;
-	fmt|validate|workspace|providers|get|version)
+	fmt | validate | workspace | providers | get | version)
 		# No state needed, no guard.
 		terraform -chdir=infra "$@"
 		;;
