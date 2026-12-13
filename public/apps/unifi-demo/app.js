@@ -1,5 +1,5 @@
 /* ============================================================
-   unifi-mcp live demo — state model + topology + scripted engine
+   unifi-mcp interactive simulation — state model + topology + scripted engine
    ============================================================ */
 
 /* ---------- network state ---------- */
