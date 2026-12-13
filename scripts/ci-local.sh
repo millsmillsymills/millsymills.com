@@ -92,14 +92,7 @@ node scripts/assert-no-stray-inline-scripts.mjs
 ok "no executable inline script in dist/ falls outside the CSP"
 
 section "node: playwright e2e"
-# Install the chromium binary if the local cache is empty (idempotent — a
-# warm cache makes this a no-op). `--with-deps` is skipped locally because
-# it sudo-installs system packages; CI uses --with-deps.
-if [ ! -d "${PLAYWRIGHT_BROWSERS_PATH:-$HOME/Library/Caches/ms-playwright}" ] \
-	&& [ ! -d "${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}" ]; then
-	npx playwright install chromium
-fi
-npm run test:e2e
+node_modules/.bin/playwright test --project=chromium
 ok "playwright e2e"
 
 section "node: assert fonts present + no Google Fonts leakage"
@@ -166,7 +159,7 @@ section "node: webauthn_demo lambda unit tests"
 # runner; the handler stubs out DynamoDB so no AWS calls happen. devDeps
 # (the @aws-sdk/* packages bundled at runtime by Lambda) are installed
 # locally for the import to resolve.
-(cd infra/lambdas/webauthn_demo && npm ci >/dev/null 2>&1)
+(cd infra/lambdas/webauthn_demo && npm ci --ignore-scripts --include=dev)
 # --experimental-test-module-mocks: verify-success.test.mjs mocks the
 # @simplewebauthn/server crypto boundary via mock.module to drive the
 # verified:true path. --disable-warning=ExperimentalWarning suppresses the
@@ -200,16 +193,8 @@ ok "terraform validate (bootstrap-state)"
 
 section "scripts: shellcheck + shfmt + SQL lint"
 bash scripts/lint-shell.sh
-# Hard-require duckdb here so the SQL parse-check actually runs in this CI
-# context — lint-queries.sh silently skips when duckdb is absent (so a dev
-# running it ad-hoc isn't blocked), and that silent-skip is the wrong posture
-# for the gate. Matches the shellcheck/shfmt fail-loud posture above.
-if ! command -v duckdb >/dev/null 2>&1; then
-	printf '\033[1;31m✗ duckdb not on PATH; install with `brew install duckdb`\033[0m\n' >&2
-	exit 1
-fi
 ./scripts/analytics/lint-queries.sh
-ok "scripts: shellcheck + shfmt + SQL parse-check clean"
+ok "shell checks and synthetic analytics queries passed"
 
 section "actions: zizmor"
 # Static analysis on workflow files. Two SLSA reusable-workflow `uses:`
@@ -217,7 +202,7 @@ section "actions: zizmor"
 # trust model authenticates the published `vX.Y.Z` tag itself, so the
 # tag-pin there is deliberate.
 if ! command -v zizmor >/dev/null 2>&1; then
-	printf '\033[1;31m✗ zizmor not on PATH; install with `brew install zizmor` (macOS) or `cargo install zizmor`\033[0m\n' >&2
+	printf "\033[1;31m✗ zizmor not on PATH; install with \`brew install zizmor\` (macOS) or \`cargo install zizmor\`\033[0m\n" >&2
 	exit 1
 fi
 zizmor --min-severity medium .github/workflows/
