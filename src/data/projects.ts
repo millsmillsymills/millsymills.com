@@ -13,7 +13,7 @@ export interface Project {
 	readonly install?: string;
 	/** Path to a logo asset under `public/`, e.g. `/images/projects/foo.svg`. */
 	readonly icon?: `/${string}`;
-	/** On-site demo route (e.g. `/unifi/`) when the project has a live, playable demo app. */
+	/** On-site demo route (e.g. `/unifi/`) when the project has an interactive simulation. */
 	readonly demoUrl?: `/${string}`;
 }
 
