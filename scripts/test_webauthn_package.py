@@ -12,6 +12,7 @@ import unittest
 import zipfile
 
 from importlib.util import spec_from_file_location, module_from_spec
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = spec_from_file_location('builder', ROOT / 'scripts/build-webauthn-package.py')
@@ -20,6 +21,31 @@ spec.loader.exec_module(builder)
 
 
 class PackageTest(unittest.TestCase):
+    def test_build_does_not_execute_installed_dependencies(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'infra/lambdas/webauthn_demo'
+            source.mkdir(parents=True)
+            (root / 'scripts').mkdir()
+            shutil.copyfile(ROOT / 'scripts/build-webauthn-package.py', root / 'scripts/build-webauthn-package.py')
+            (source / 'index.mjs').write_text('export const handler = () => "ok";\n')
+            (source / 'package.json').write_text('{}\n')
+            (source / 'package-lock.json').write_text('{}\n')
+
+            def install(command, *, cwd, check):
+                self.assertEqual(command, ['npm', 'ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'])
+                self.assertTrue(check)
+                dependency = cwd / 'node_modules/example/index.mjs'
+                dependency.parent.mkdir(parents=True)
+                dependency.write_text('throw new Error("must remain inert during packaging");\n')
+
+            with mock.patch.object(builder.subprocess, 'run', side_effect=install) as run:
+                artifact = builder.build(root)
+
+            self.assertEqual(run.call_count, 1)
+            with zipfile.ZipFile(artifact) as archive:
+                self.assertIn('node_modules/example/index.mjs', archive.namelist())
+
     def test_read_only_wrapper_commands_do_not_build(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
