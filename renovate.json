@@ -23,7 +23,7 @@
       "groupName": "webauthn demo lambda"
     },
     {
-      "description": "@types/node tracks the Node.js major it describes. engines.node is >=22, so it stays on 22.x: newer majors describe runtime APIs the site does not ship against.",
+      "description": "@types/node tracks the Node.js major it describes. engines.node is >=22.23.4, so it stays on 22.x: newer majors describe runtime APIs the site does not ship against.",
       "matchPackageNames": ["@types/node"],
       "allowedVersions": "<23"
     },
