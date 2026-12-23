@@ -27,8 +27,9 @@ artifacts** — do not hand-edit them.
 4. Delete any image under `public/images/memes/` no longer in the manifest (the
    sync copies in, it doesn't prune).
 5. `npm run build` to verify, then commit the submodule bump + generated
-   `memes.ts` + image changes in a PR. (Dependabot can be pointed at the
-   submodule to open the bump PRs automatically.)
+   `memes.ts` + image changes in a PR. (Renovate's git-submodules manager
+   can open the bump PRs. It is off in `renovate.json`, and since git refs carry
+   no release date it also needs `"minimumReleaseAge": null` when turned on.)
 
 ## History
 
